@@ -1185,6 +1185,10 @@ def handle_fetch_operations(fetch_ops: list[Operation]) -> tuple[str, int, int, 
         "> The following file contents were requested via `FETCH` for accurate edits.\n",
     ]
     total_lines = 0
+    grouped_files: dict[str, dict] = {}
+    file_order: list[str] = []
+    fallback_sections: list[str] = []
+
     for op in fetch_ops:
         path_str = op.args[0]
         spec_str = op.args[1] if len(op.args) > 1 and op.args[1] else None
@@ -1194,49 +1198,95 @@ def handle_fetch_operations(fetch_ops: list[Operation]) -> tuple[str, int, int, 
         content = read_text(target_path)
         lines = content.splitlines()
         total_file_lines = len(lines)
-        if spec_str:
-            m = re.match(r"^(\d+)(?:-(\d+))?$", spec_str)
-            if m:
-                start = max(1, int(m.group(1)))
-                end = min(total_file_lines, int(m.group(2))) if m.group(2) else total_file_lines
-                if start > end:
-                    start, end = end, start
-                selected_lines = lines[start - 1 : end]
-                body = "\n".join(selected_lines)
-                digest = hashlib.sha256(body.encode("utf-8")).hexdigest()[:8]
-                header = f"### `{path_str}` (lines {start}-{end} of {total_file_lines}, sha256:{digest})\n"
-                total_lines += len(selected_lines)
-            else:
-                sym_match = _find_symbol_range(target_path, content, spec_str)
-                if sym_match:
-                    start, end, label = sym_match
-                    selected_lines = lines[start - 1 : end]
-                    body = "\n".join(selected_lines)
-                    digest = hashlib.sha256(body.encode("utf-8")).hexdigest()[:8]
-                    header = f"### `{path_str}` ({label}, lines {start}-{end} of {total_file_lines}, sha256:{digest})\n"
-                    total_lines += len(selected_lines)
-                else:
-                    candidate_names = re.findall(
-                        r"(?:class|def|async def|function|export function|const)\s+([A-Za-z_][A-Za-z0-9_]*)",
-                        content,
-                    )
-                    unique_syms = list(dict.fromkeys(candidate_names))[:8]
-                    hint = ", ".join(unique_syms) if unique_syms else "none"
-                    preview_lines = lines[: min(40, total_file_lines)]
-                    body = "\n".join(preview_lines)
-                    digest = hashlib.sha256(body.encode("utf-8")).hexdigest()[:8]
-                    header = (
-                        f"### `{path_str}` (symbol '{spec_str}' not found; candidates: {hint}; "
-                        f"showing lines 1-{len(preview_lines)} of {total_file_lines}, sha256:{digest})\n"
-                    )
-                    total_lines += len(preview_lines)
+        ext = target_path.suffix.lstrip(".")
+
+        if path_str not in grouped_files:
+            grouped_files[path_str] = {
+                "content": content,
+                "lines": lines,
+                "total_file_lines": total_file_lines,
+                "ext": ext,
+                "full": False,
+                "spans": [],  # list[tuple[int, int, str | None]]
+            }
+            file_order.append(path_str)
+
+        entry = grouped_files[path_str]
+
+        if not spec_str:
+            entry["full"] = True
+            continue
+
+        m = re.match(r"^(\d+)(?:-(\d+))?$", spec_str)
+        if m:
+            start = max(1, int(m.group(1)))
+            end = min(total_file_lines, int(m.group(2))) if m.group(2) else total_file_lines
+            if start > end:
+                start, end = end, start
+            entry["spans"].append((start, end, None))
+            continue
+
+        sym_match = _find_symbol_range(target_path, content, spec_str)
+        if sym_match:
+            start, end, label = sym_match
+            entry["spans"].append((start, end, label))
         else:
+            candidate_names = re.findall(
+                r"(?:class|def|async def|function|export function|const)\s+([A-Za-z_][A-Za-z0-9_]*)",
+                content,
+            )
+            unique_syms = list(dict.fromkeys(candidate_names))[:8]
+            hint = ", ".join(unique_syms) if unique_syms else "none"
+            preview_lines = lines[: min(40, total_file_lines)]
+            body = "\n".join(preview_lines)
+            digest = hashlib.sha256(body.encode("utf-8")).hexdigest()[:8]
+            header = (
+                f"### `{path_str}` (symbol '{spec_str}' not found; candidates: {hint}; "
+                f"showing lines 1-{len(preview_lines)} of {total_file_lines}, sha256:{digest})\n"
+            )
+            total_lines += len(preview_lines)
+            fallback_sections.append(f"{header}```{ext}\n{body}\n```\n")
+
+    for path_str in file_order:
+        entry = grouped_files[path_str]
+        content = entry["content"]
+        lines = entry["lines"]
+        total_file_lines = entry["total_file_lines"]
+        ext = entry["ext"]
+
+        if entry["full"]:
             digest = hashlib.sha256(content.encode("utf-8")).hexdigest()[:8]
             header = f"### `{path_str}` (full file, {total_file_lines} lines, sha256:{digest})\n"
             total_lines += total_file_lines
-            body = content
-        ext = target_path.suffix.lstrip(".")
-        sections.append(f"{header}```{ext}\n{body}\n```\n")
+            sections.append(f"{header}```{ext}\n{content}\n```\n")
+            continue
+
+        spans = sorted(entry["spans"], key=lambda s: (s[0], s[1]))
+        merged: list[tuple[int, int, list[str]]] = []
+        for start, end, label in spans:
+            if not merged:
+                merged.append((start, end, [label] if label else []))
+                continue
+            prev_start, prev_end, prev_labels = merged[-1]
+            if start <= prev_end + 1:
+                new_end = max(prev_end, end)
+                new_labels = list(prev_labels)
+                if label and label not in new_labels:
+                    new_labels.append(label)
+                merged[-1] = (prev_start, new_end, new_labels)
+            else:
+                merged.append((start, end, [label] if label else []))
+
+        for start, end, labels in merged:
+            selected_lines = lines[start - 1 : end]
+            body = "\n".join(selected_lines)
+            digest = hashlib.sha256(body.encode("utf-8")).hexdigest()[:8]
+            label_part = f"{', '.join(labels)}, " if labels else ""
+            header = f"### `{path_str}` ({label_part}lines {start}-{end} of {total_file_lines}, sha256:{digest})\n"
+            total_lines += len(selected_lines)
+            sections.append(f"{header}```{ext}\n{body}\n```\n")
+
+    sections.extend(fallback_sections)
 
     sections.append("> You can now emit the executable ````code_exec```` plan block based on the exact lines above.")
     result_text = "\n".join(sections)

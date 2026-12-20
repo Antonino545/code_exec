@@ -147,6 +147,36 @@ class TestLazyContextAndFetch(unittest.TestCase):
             self.assertIn("@deco\n    def run(self):", body_method)
             self.assertNotIn("def handler(x):", body_method)
 
+    def test_handle_fetch_operations_merges_overlapping_and_adjacent_ranges(self):
+        ranges_py = self.scratch / "ranges.py"
+        ranges_py.write_text(
+            "\n".join(f"line_{i} = {i}" for i in range(1, 13)) + "\n",
+            encoding="utf-8",
+        )
+        rel_path = "_test_scratch_fetch/ranges.py"
+        ops = [
+            Operation("FETCH", (rel_path, "1-4")),
+            Operation("FETCH", (rel_path, "3-6")),
+            Operation("FETCH", (rel_path, "7-8")),
+            Operation("FETCH", (rel_path, "9-10")),
+        ]
+        with patch("code_exec.set_clipboard"):
+            body, count, total_lines, _ = handle_fetch_operations(ops)
+            self.assertEqual(count, 4)
+            self.assertIn("lines 1-10 of 12, sha256:", body)
+            self.assertEqual(body.count("line_4 = 4"), 1)
+            self.assertIn("line_10 = 10", body)
+            self.assertNotIn("line_11 = 11", body)
+
+        ops_with_full = [
+            Operation("FETCH", (rel_path, "1-3")),
+            Operation("FETCH", (rel_path, "")),
+        ]
+        with patch("code_exec.set_clipboard"):
+            body_full, _, _, _ = handle_fetch_operations(ops_with_full)
+            self.assertIn("full file, 12 lines, sha256:", body_full)
+            self.assertEqual(body_full.count("line_1 = 1"), 1)
+
     def test_handle_fetch_operations_symbol_not_found_fallback(self):
         rel_path = f"_test_scratch_fetch/sample.py"
         op = Operation("FETCH", (rel_path, "nonexistent_fn"))
