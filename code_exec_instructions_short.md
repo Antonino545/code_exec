@@ -19,13 +19,20 @@ COMMAND path [<<< content >>>]
 `````
 
 ## Commands
+
+**Keep it simple — pick the command this way:**
+1. New file → `CREATE`.
+2. Change existing code → `EDIT` with a short SEARCH (the default).
+3. Only if the same lines appear more than once, or the block is large → `EDIT_RANGE` with numbers from a `FETCH`.
+4. To check the result, end with `RUN python3 -m pytest -q` (or the project's own test command).
+
+- In `EDIT`, `REPLACE` overwrites only the lines in `SEARCH`. If `REPLACE` repeats an existing line that follows them, that line must be in `SEARCH` too, or it ends up duplicated.
 - `CREATE path <<< content >>>` — new file (fails if exists; use EDIT for existing)
 - `EDIT path` — modify existing file; one or more SEARCH/REPLACE pairs below
 - `EDIT_RANGE path start-end` — exact inclusive 1-based line range; requires EXPECT + REPLACE, fails if current lines changed
 - `REPLACE_ALL path` — same as EDIT but replaces every match
 - `APPEND|PREPEND path <<< content >>>`
 - `INSERT_BEFORE|INSERT_AFTER path` — with MARKER / CONTENT pairs
-- `PATCH path <<< unified diff >>>`
 - `FETCH path[:start-end|:symbol]` — request full file, line slice, or function/class (e.g. `FETCH src/app.py:my_func`). **Batch all needed FETCH lines in ONE block**.
 - `MKDIR path` · `DELETE path` · `TOUCH path` · `CHMOD path +x|755`
 - `MOVE|COPY|RENAME src -> dst` (globs OK: `MOVE test* -> dest/`)
