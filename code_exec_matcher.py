@@ -201,11 +201,12 @@ def _find_high_similarity_candidates(
 
     candidate_windows: set[tuple[int, int]] = set()
 
-    # 1. Elastic sliding window sizes (k - 4 to k + 5)
+    # 1. Elastic sliding window sizes (k - 4 to k + 5) without blind step skipping
     min_w = max(1, k - 4)
     max_w = min(len(doc_lines), k + 5)
     for w in range(min_w, max_w + 1):
-        for i in range(len(doc_lines) - w + 1):
+        span_count = max(0, len(doc_lines) - w + 1)
+        for i in range(span_count):
             candidate_windows.add((i, i + w - 1))
 
     bounded_windows: set[tuple[int, int]] = set()
@@ -987,6 +988,8 @@ def _find_unique_impl(doc: str, needle: str, what: str, target: str) -> MatchRes
 def _adjust_indentation(doc: str, line_range: tuple[int, int], search_text: str, replace_text: str, newline: str) -> str:
     """Preserves destination file indentation when replacement block was written with shifted indentation."""
     doc_lines = doc.split("\n")
+    if not doc_lines or line_range[0] < 0 or line_range[0] >= len(doc_lines):
+        return replace_text
     first_doc_line = doc_lines[line_range[0]]
     doc_indent = _get_leading_indent(first_doc_line)
 
