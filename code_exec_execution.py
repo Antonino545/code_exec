@@ -10,12 +10,14 @@ from __future__ import annotations
 import argparse
 import difflib
 import hashlib
+import io
 import os
 import re
 import shutil
 import signal
 import subprocess
 import sys
+import traceback
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
@@ -887,6 +889,20 @@ def _recovery_guidance(state: str) -> str:
     return messages[state] + " Command side effects are not automatically reversed."
 
 
+def describe_exception(exc: BaseException) -> str:
+    """Exception text for the AI prompt; unexpected errors also carry their type and traceback."""
+    if isinstance(exc, KeyboardInterrupt):
+        return str(exc) or "Execution interrupted by user."
+    if isinstance(exc, (OpError, CommandFailed)):
+        return str(exc)
+    # File names only: full paths would leak the user's home directory into the AI chat.
+    frames = traceback.extract_tb(exc.__traceback__)[-6:]
+    trace = "\n".join(
+        f"  {Path(f.filename).name}:{f.lineno} in {f.name}: {f.line}" for f in frames
+    )
+    return f"{type(exc).__name__}: {exc}\nTraceback (most recent call last):\n{trace}"
+
+
 def copy_error_to_clipboard(error_msg: str, *, recovery_state: str = "unknown", recovery_details: str = "") -> None:
     clean_err = error_msg.strip()
     guidance = _get_error_guidance(clean_err)
@@ -1110,23 +1126,30 @@ def _find_symbol_range(target_path: Path, content: str, symbol: str) -> tuple[in
                     if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef)):
                         if node.name == target_name:
                             kind = "class" if isinstance(node, ast.ClassDef) else "def"
+                            deco_lines = [getattr(d, "lineno", node.lineno) for d in getattr(node, "decorator_list", [])]
+                            start = min([node.lineno, *deco_lines])
                             end = getattr(node, "end_lineno", node.lineno)
-                            return node.lineno, end, f"{kind} {node.name}"
+                            return start, end, f"{kind} {node.name}"
             elif len(parts) == 2:
                 cls_name, method_name = parts
                 for node in ast.walk(tree):
                     if isinstance(node, ast.ClassDef) and node.name == cls_name:
                         for sub in node.body:
                             if isinstance(sub, (ast.FunctionDef, ast.AsyncFunctionDef)) and sub.name == method_name:
+                                deco_lines = [getattr(d, "lineno", sub.lineno) for d in getattr(sub, "decorator_list", [])]
+                                start = min([sub.lineno, *deco_lines])
                                 end = getattr(sub, "end_lineno", sub.lineno)
-                                return sub.lineno, end, f"{cls_name}.{sub.name}"
+                                return start, end, f"{cls_name}.{sub.name}"
         except Exception:
             pass
 
     # 2. General regex fallback for JS/TS/Python/etc.
     lines = content.splitlines()
     escaped = re.escape(clean_sym)
-    pattern = re.compile(rf"(?:def|function|class|const|let|var)\s+{escaped}\b|[bB]?{escaped}\s*=\s*(?:function|\()|class\s+{escaped}\b")
+    pattern = re.compile(
+        rf"(?:export\s+)?(?:async\s+)?(?:def|function|class|interface|type|const|let|var)\s+{escaped}\b"
+        rf"|[bB]?{escaped}\s*=\s*(?:async\s+)?(?:function|\()"
+    )
     for idx, line in enumerate(lines):
         if pattern.search(line):
             start_lineno = idx + 1
@@ -1179,23 +1202,37 @@ def handle_fetch_operations(fetch_ops: list[Operation]) -> tuple[str, int, int, 
                 if start > end:
                     start, end = end, start
                 selected_lines = lines[start - 1 : end]
-                header = f"### `{path_str}` (lines {start}-{end} of {total_file_lines})\n"
-                total_lines += len(selected_lines)
                 body = "\n".join(selected_lines)
+                digest = hashlib.sha256(body.encode("utf-8")).hexdigest()[:8]
+                header = f"### `{path_str}` (lines {start}-{end} of {total_file_lines}, sha256:{digest})\n"
+                total_lines += len(selected_lines)
             else:
                 sym_match = _find_symbol_range(target_path, content, spec_str)
                 if sym_match:
                     start, end, label = sym_match
                     selected_lines = lines[start - 1 : end]
-                    header = f"### `{path_str}` ({label}, lines {start}-{end} of {total_file_lines})\n"
-                    total_lines += len(selected_lines)
                     body = "\n".join(selected_lines)
+                    digest = hashlib.sha256(body.encode("utf-8")).hexdigest()[:8]
+                    header = f"### `{path_str}` ({label}, lines {start}-{end} of {total_file_lines}, sha256:{digest})\n"
+                    total_lines += len(selected_lines)
                 else:
-                    header = f"### `{path_str}` (full file, symbol '{spec_str}' not located, {total_file_lines} lines)\n"
-                    total_lines += total_file_lines
-                    body = content
+                    candidate_names = re.findall(
+                        r"(?:class|def|async def|function|export function|const)\s+([A-Za-z_][A-Za-z0-9_]*)",
+                        content,
+                    )
+                    unique_syms = list(dict.fromkeys(candidate_names))[:8]
+                    hint = ", ".join(unique_syms) if unique_syms else "none"
+                    preview_lines = lines[: min(40, total_file_lines)]
+                    body = "\n".join(preview_lines)
+                    digest = hashlib.sha256(body.encode("utf-8")).hexdigest()[:8]
+                    header = (
+                        f"### `{path_str}` (symbol '{spec_str}' not found; candidates: {hint}; "
+                        f"showing lines 1-{len(preview_lines)} of {total_file_lines}, sha256:{digest})\n"
+                    )
+                    total_lines += len(preview_lines)
         else:
-            header = f"### `{path_str}` (full file, {total_file_lines} lines)\n"
+            digest = hashlib.sha256(content.encode("utf-8")).hexdigest()[:8]
+            header = f"### `{path_str}` (full file, {total_file_lines} lines, sha256:{digest})\n"
             total_lines += total_file_lines
             body = content
         ext = target_path.suffix.lstrip(".")
@@ -1327,6 +1364,7 @@ def apply_plan(operations: list[Operation], timeout: int, no_commit: bool = Fals
     commit_msg = commit_op.args[0] if commit_op else None
     ui.start_apply(len(exec_ops))
     modified_paths: list[str] = []
+    run_outputs: list[tuple[str, str]] = []
 
     def _loc(op: Operation) -> str:
         return f" [plan line {op.source_line}]" if op.source_line else ""
@@ -1338,7 +1376,32 @@ def apply_plan(operations: list[Operation], timeout: int, no_commit: bool = Fals
                 continue
             step += 1
             try:
-                message = execute(op, fs, _match_cache=match_cache)
+                if op.command == "RUN":
+                    buf = io.StringIO()
+                    orig_stdout = sys.stdout
+
+                    class _TeeStdout:
+                        def write(self, s):
+                            orig_stdout.write(s)
+                            return buf.write(s)
+
+                        def flush(self):
+                            orig_stdout.flush()
+                            return buf.flush()
+
+                        def __getattr__(self, name):  # isatty, encoding, ...
+                            return getattr(orig_stdout, name)
+
+                    sys.stdout = _TeeStdout()
+                    try:
+                        message = execute(op, fs, _match_cache=match_cache)
+                    finally:
+                        sys.stdout = orig_stdout
+                    captured = buf.getvalue().strip()
+                    if captured:
+                        run_outputs.append((op.args[0], _trim_output(captured, head=40, tail=80, max_chars=4000)))
+                else:
+                    message = execute(op, fs, _match_cache=match_cache)
             except OpError as exc:
                 raise type(exc)(
                     f"Operation {step} ({describe_operation(op)}){_loc(op)}: {exc}"
@@ -1373,7 +1436,7 @@ def apply_plan(operations: list[Operation], timeout: int, no_commit: bool = Fals
                 state = "incomplete_rollback"
                 _, details = _save_recovery(fs, recovery_required=True)
                 details = "\n".join(errors) + "\n" + details
-        copy_error_to_clipboard(str(exc) or "Execution interrupted by user.", recovery_state=state, recovery_details=details)
+        copy_error_to_clipboard(describe_exception(exc), recovery_state=state, recovery_details=details)
         return 1
 
     if dry_run:
@@ -1385,6 +1448,25 @@ def apply_plan(operations: list[Operation], timeout: int, no_commit: bool = Fals
         copy_error_to_clipboard(recovery_details, recovery_state="retained", recovery_details=recovery_details)
         return 1
     ui.done()
+    unique_modified = list(dict.fromkeys(modified_paths))
+    summary_lines = [
+        "Plan applied: OK",
+        f"Operations: {len(exec_ops)}",
+        f"Modified files ({len(unique_modified)}):",
+    ]
+    if unique_modified:
+        summary_lines.extend(f"- {p}" for p in unique_modified)
+    else:
+        summary_lines.append("- (none)")
+    if run_outputs:
+        summary_lines.append(f"RUN outputs ({len(run_outputs)}):")
+        for cmd, out in run_outputs:
+            summary_lines.append(f"$ {cmd}")
+            summary_lines.append(out)
+    try:
+        set_clipboard("\n".join(summary_lines))
+    except Exception:
+        pass
     if AUDIT_FUZZY_RESOLUTIONS:
         ui.fuzzy_audit_summary(AUDIT_FUZZY_RESOLUTIONS)
 

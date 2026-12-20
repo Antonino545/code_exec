@@ -1,6 +1,12 @@
+import os
 import tempfile
 import unittest
 from pathlib import Path
+from unittest.mock import MagicMock, patch
+
+import code_exec
+import code_exec_fs
+import code_exec_types
 
 from code_exec_execution import _trim_output
 from code_exec_plan_export import (
@@ -66,6 +72,32 @@ class TokenSavingsTests(unittest.TestCase):
         _, header, body = skill.split("---\n", 2)
         self.assertIn("name: code-exec", header)
         self.assertEqual(body.lstrip("\n"), (repo / "code_exec_instructions.md").read_text(encoding="utf-8"))
+
+    def test_command_line_numbers_match_the_menu(self):
+        with tempfile.TemporaryDirectory() as tmp, patch.object(code_exec, "ui", MagicMock()), \
+             patch.object(code_exec, "set_clipboard") as copy, patch.object(code_exec, "undo_last_run", return_value=(True, "ok")) as undo, \
+             patch.object(code_exec, "ROOT", code_exec.ROOT), patch.object(code_exec_fs, "ROOT", code_exec_fs.ROOT), \
+             patch.object(code_exec_fs, "BACKUP_ROOT", code_exec_fs.BACKUP_ROOT), patch.object(code_exec_types, "ROOT", code_exec_types.ROOT), \
+             patch.object(code_exec._execution, "ROOT", code_exec._execution.ROOT):
+            cwd = os.getcwd()
+            try:
+                self.assertEqual(code_exec.main(["-C", tmp, "2"]), 0)
+                self.assertIn("code_exec", copy.call_args[0][0])
+                self.assertEqual(code_exec.main(["-C", tmp, "5"]), 0)
+                undo.assert_called_once()
+            finally:
+                os.chdir(cwd)
+
+    def test_unexpected_crash_is_copied_with_its_traceback(self):
+        with patch.object(code_exec, "_main_impl", side_effect=NameError("name 'io' is not defined")), \
+             patch.object(code_exec, "fail", return_value=1) as fail:
+            try:
+                self.assertEqual(code_exec.main([]), 1)
+            finally:
+                message = fail.call_args[0][0]
+        self.assertIn("NameError: name 'io' is not defined", message)
+        self.assertIn("Traceback", message)
+        self.assertNotIn(str(Path.home()), message.split("Traceback")[1].split(":")[0])
 
 
 if __name__ == "__main__":

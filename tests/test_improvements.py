@@ -739,6 +739,46 @@ class TestImprovements(unittest.TestCase):
         self.assertIn("class UserController extends BaseController ...", skel_php)
         self.assertIn("public function index() ...", skel_php)
 
+    def test_apply_plan_copies_summary_to_clipboard(self):
+        """Verify apply_plan copies a deduplicated execution summary to the clipboard."""
+        from code_exec_execution import apply_plan
+
+        target_file = self.test_root / "summary_target.txt"
+        target_file.write_text("before\n", encoding="utf-8")
+
+        plan = (
+            "EDIT summary_target.txt\n"
+            "SEARCH <<<\n"
+            "before\n"
+            ">>>\n"
+            "REPLACE <<<\n"
+            "after\n"
+            ">>>\n"
+            "EDIT summary_target.txt\n"
+            "SEARCH <<<\n"
+            "after\n"
+            ">>>\n"
+            "REPLACE <<<\n"
+            "final\n"
+            ">>>\n"
+        )
+        ops = parse_operations(plan)
+        copied = {}
+
+        with patch("code_exec_types.ROOT", self.test_root), \
+             patch("code_exec_fs.ROOT", self.test_root), \
+             patch("code_exec_fs.BACKUP_ROOT", self.test_root / ".code_exec" / "backups"), \
+             patch("code_exec_execution.ROOT", self.test_root), \
+             patch("code_exec_execution.set_clipboard", side_effect=lambda txt: copied.update(val=txt)):
+            rc = apply_plan(ops, timeout=10, no_commit=True, auto_commit=False)
+
+        self.assertEqual(rc, 0)
+        summary = copied.get("val", "")
+        self.assertIn("Plan applied: OK", summary)
+        self.assertIn("Operations: 2", summary)
+        self.assertIn("Modified files (1):", summary)
+        self.assertEqual(summary.count("- summary_target.txt"), 1)
+
 
 if __name__ == "__main__":
     unittest.main()

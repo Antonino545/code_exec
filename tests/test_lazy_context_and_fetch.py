@@ -118,13 +118,43 @@ class TestLazyContextAndFetch(unittest.TestCase):
             self.assertIn("export class Header extends React.Component {", body2)
             self.assertNotIn("const Button", body2)
 
+    def test_handle_fetch_operations_python_ast_includes_decorators(self):
+        decorated_py = self.scratch / "decorated.py"
+        decorated_py.write_text(
+            "def deco(fn):\n"
+            "    return fn\n\n"
+            "@deco\n"
+            "@deco\n"
+            "def handler(x):\n"
+            "    return x + 1\n\n"
+            "class Service:\n"
+            "    @deco\n"
+            "    def run(self):\n"
+            "        return True\n",
+            encoding="utf-8",
+        )
+        rel_path = "_test_scratch_fetch/decorated.py"
+        op_fn = Operation("FETCH", (rel_path, "handler"))
+        op_method = Operation("FETCH", (rel_path, "Service.run"))
+        with patch("code_exec.set_clipboard"):
+            body_fn, count_fn, _, _ = handle_fetch_operations([op_fn])
+            self.assertEqual(count_fn, 1)
+            self.assertIn("@deco\n@deco\ndef handler(x):", body_fn)
+            self.assertNotIn("class Service:", body_fn)
+
+            body_method, count_method, _, _ = handle_fetch_operations([op_method])
+            self.assertEqual(count_method, 1)
+            self.assertIn("@deco\n    def run(self):", body_method)
+            self.assertNotIn("def handler(x):", body_method)
+
     def test_handle_fetch_operations_symbol_not_found_fallback(self):
         rel_path = f"_test_scratch_fetch/sample.py"
         op = Operation("FETCH", (rel_path, "nonexistent_fn"))
         with patch("code_exec.set_clipboard"):
             body, count, lines, toks = handle_fetch_operations([op])
             self.assertEqual(count, 1)
-            self.assertIn("symbol 'nonexistent_fn' not located", body)
+            self.assertIn("symbol 'nonexistent_fn' not found", body)
+            self.assertIn("candidates:", body)
             self.assertIn("def foo(x, y):", body)
 
     def test_detect_verification_command_custom_file(self):
