@@ -1,7 +1,9 @@
 from __future__ import annotations
 
+from abc import ABC, abstractmethod
 import json
 import os
+import re
 import shutil
 import stat
 import subprocess
@@ -34,6 +36,24 @@ def _default_file_mode() -> int:
 
 
 NEW_FILE_MODE = _default_file_mode()
+
+_ANSI_ESCAPE_RE = re.compile(
+    r"\x1b(?:\][^\x07\x1b]*(?:\x07|\x1b\\)|\[[0-?]*[ -/]*[@-~]|[@-Z\\-_])"
+)
+_SPINNER_LINE_RE = re.compile(r"^\s*[⠋⠙⠹⠸⠼⠴⠦⠧⠇⠏]\s+Running\b.*$")
+
+
+def _sanitize_clipboard_output(text: str) -> str:
+    """Strips ANSI escape sequences, carriage-return spinner frames, and extra blank lines."""
+    cleaned = _ANSI_ESCAPE_RE.sub("", text)
+    out_lines: list[str] = []
+    for raw_line in cleaned.splitlines():
+        final_segment = raw_line.split("\r")[-1]
+        if _SPINNER_LINE_RE.match(final_segment):
+            continue
+        out_lines.append(final_segment.rstrip())
+    collapsed = re.sub(r"\n{3,}", "\n\n", "\n".join(out_lines))
+    return collapsed.strip()
 
 
 def rel(path: Path) -> str:
@@ -132,7 +152,53 @@ def _remove(path: Path) -> None:
         path.unlink()
 
 
-class VirtualFS:
+class PlanFS(ABC):
+    """
+    What applying a plan needs from a filesystem. The dry run (VirtualFS) and the real
+    run (RealFS) both implement it, so a missing method fails as soon as one is created.
+    Callers validate paths with safe_path() before passing them in.
+    """
+
+    plan_originals: dict[Path, str]  # set by execute(): files as they were before the plan
+
+    @abstractmethod
+    def lexists(self, path: Path) -> bool: ...
+
+    @abstractmethod
+    def is_file(self, path: Path) -> bool: ...
+
+    @abstractmethod
+    def is_dir(self, path: Path) -> bool: ...
+
+    @abstractmethod
+    def read(self, path: Path) -> str: ...
+
+    @abstractmethod
+    def write(self, path: Path, text: str) -> None: ...
+
+    @abstractmethod
+    def mkdir(self, path: Path) -> None: ...
+
+    @abstractmethod
+    def touch(self, path: Path) -> None: ...
+
+    @abstractmethod
+    def chmod(self, path: Path, mode_str: str) -> None: ...
+
+    @abstractmethod
+    def delete(self, path: Path) -> None: ...
+
+    @abstractmethod
+    def copy(self, src: Path, dst: Path) -> None: ...
+
+    @abstractmethod
+    def move(self, src: Path, dst: Path) -> None: ...
+
+    @abstractmethod
+    def run(self, command: str) -> object: ...
+
+
+class VirtualFS(PlanFS):
     """In-memory overlay on top of the real tree (never writes to disk)."""
 
     def __init__(self):
@@ -191,7 +257,7 @@ class VirtualFS:
         if not self.lexists(path):
             self.write(path, "")
 
-    def chmod(self, path, mode):
+    def chmod(self, path, mode_str):
         if not self.lexists(path):
             raise OpError(f"ERR|FILE_NOT_FOUND|{rel(path)}")
 
@@ -218,7 +284,7 @@ class VirtualFS:
         pass
 
 
-class RealFS:
+class RealFS(PlanFS):
     """Applies operations for real and records how to undo each one."""
 
     def __init__(self, timeout: int):
@@ -397,7 +463,8 @@ class RealFS:
         if combined_output.strip():
             try:
                 from code_exec_parser import set_clipboard
-                set_clipboard(combined_output.strip())
+                clipboard_text = _sanitize_clipboard_output(combined_output.strip())
+                set_clipboard(clipboard_text or combined_output.strip())
                 c = ui.palette
                 print(c.paint("  📋 Run output copied to clipboard!\n", c.AMBER, bold=True))
             except Exception:

@@ -26,6 +26,7 @@ COMMAND path [<<< content >>>]
 3. Only if the same lines appear more than once, or the block is large → `EDIT_RANGE` with numbers from a `FETCH`.
 4. To check the result, end with `RUN python3 -m pytest -q` (or the project's own test command).
 
+- In `EDIT`, `REPLACE` overwrites only the lines in `SEARCH`. If `REPLACE` repeats an existing line that follows them, that line must be in `SEARCH` too, or it ends up duplicated.
 - `CREATE path <<< content >>>` — new file (fails if exists; use EDIT for existing)
 - `EDIT path` — modify existing file; one or more SEARCH/REPLACE pairs below
 - `EDIT_RANGE path start-end` — exact inclusive 1-based line range; requires EXPECT + REPLACE, fails if current lines changed

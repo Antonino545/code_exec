@@ -33,6 +33,23 @@ _PLAN_SIGNAL_REGEX = re.compile(
 )
 
 
+_PLAN_ATTEMPT_REGEX = re.compile(r"(?im)^\s*(?:(?:`{3,}|~{3,})\s*code[_-]?exec|CODE_EXEC_PLAN)")
+
+
+def _copy_diagnostic(message: str) -> tuple[str, Any]:
+    """
+    Puts the retry prompt for the AI on the clipboard; nothing was applied.
+    Returns the clipboard's new hash and change count so watch ignores its own copy.
+    """
+    from code_exec_execution import copy_error_to_clipboard
+    copy_error_to_clipboard(message, recovery_state="no_changes")
+    try:
+        current = get_clipboard()
+    except Exception:
+        current = ""
+    return (_clip_hash(current) if current else ""), get_clipboard_change_count()
+
+
 def watch_clipboard(
     args: Any,
     root: Path,
@@ -106,6 +123,10 @@ def watch_clipboard(
             # warn them rather than silently dropping it!
             if any(marker in current_clip.lower() for marker in ("code_exec", "code-exec", "codeexec", "code_exec_plan")):
                 err_msg = str(exc)
+                # Only overwrite the clipboard for a real plan attempt, not for prose that
+                # mentions code-exec or for our own retry prompt.
+                if _PLAN_ATTEMPT_REGEX.search(current_clip) and not current_clip.startswith("The previous `code_exec` "):
+                    last_hash, last_change_count = _copy_diagnostic(f"Could not parse instructions: {err_msg}")
                 ui.warn(f"Detected plan in clipboard could not be extracted: {err_msg}")
                 if getattr(args, "notify", True) and hasattr(ui, "watch_parse_error"):
                     ui.watch_parse_error(err_msg)
@@ -118,6 +139,7 @@ def watch_clipboard(
             operations = parse_operations(plan_text)
         except Exception as exc:
             err_msg = str(exc)
+            last_hash, last_change_count = _copy_diagnostic(f"Could not parse instructions: {err_msg}")
             ui.warn(f"Detected plan in clipboard could not be parsed: {err_msg}")
             if getattr(args, "notify", True) and hasattr(ui, "watch_parse_error"):
                 ui.watch_parse_error(err_msg)
@@ -141,6 +163,7 @@ def watch_clipboard(
             reason, deferred, match_cache = preflight_fn(operations)
         except OpError as exc:
             err_msg = str(exc)
+            last_hash, last_change_count = _copy_diagnostic(f"Validation failed: {err_msg}")
             ui.warn(f"Plan validation failed: {err_msg}\n  Fix the issue or regenerate plan from AI.")
             if getattr(args, "notify", True) and hasattr(ui, "watch_validation_error"):
                 ui.watch_validation_error(err_msg)
