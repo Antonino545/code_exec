@@ -212,6 +212,8 @@ def _main_impl(argv=None) -> int:
                         help="Install shell autocompletions for active shell (bash, zsh, fish)")
     parser.add_argument("--full", action="store_true",
                         help="Export full file contents in bundle instead of default compact skeletons")
+    parser.add_argument("--with-tests", dest="with_tests", action="store_true",
+                        help="With -b: outline test files too (by default only their paths are listed)")
     parser.add_argument("--verify", nargs="?", const="auto", default=None, metavar="CMD",
                         help="Run a verification command after applying (e.g. 'pytest'). "
                              "Pass 'auto' or omit the value to auto-detect from .code-exec-verify "
@@ -239,33 +241,37 @@ def _main_impl(argv=None) -> int:
         _execution.ROOT = target_root
         ROOT = target_root
 
-    if args.action in {"1", "apply"}:
-        args.action = "apply"
-    elif args.action in {"2"}:
+    # Numbers typed on the command line mean the same as in the interactive menu.
+    args.action = {
+        "1": "bundle", "2": "prompt", "3": "apply", "4": "preview",
+        "5": "undo", "6": "watch", "7": "commit-prompt", "h": "help",
+    }.get(args.action, args.action)
+
+    if args.action == "preview":
         args.dry_run = True
         args.action = "apply"
     elif args.action in {"check", "--check"}:
         args.check = True
         args.action = None
-    elif args.action in {"3", "prompt", "-p"}:
+    elif args.action in {"prompt", "-p"}:
         args.prompt = True
         args.action = None
-    elif args.action in {"4", "help", "-h"}:
+    elif args.action in {"help", "-h"}:
         args.help = True
         args.action = None
-    elif args.action in {"5", "update"}:
+    elif args.action == "update":
         from code_exec_updater import update_code_exec
         return 0 if update_code_exec() else 1
     elif args.action in {"d", "docs", "doc", "web-guide", "guide-online", "online-guide"}:
         ui.open_web_guide()
         return 0
-    elif args.action in {"6", "undo"}:
+    elif args.action == "undo":
         success, msg = undo_last_run()
         if success:
             print(ui.palette.paint(f"\n    {msg}\n", ui.palette.GREEN, bold=True))
             return 0
         return fail(msg)
-    elif args.action in {"7", "commit-prompt", "docommit", "commit"}:
+    elif args.action in {"commit-prompt", "docommit", "commit"}:
         args.commit_prompt = True
         args.action = None
     elif args.action in {
@@ -452,6 +458,7 @@ def _main_impl(argv=None) -> int:
                     ignore_filename=args.ignore_file,
                     root=Path.cwd().resolve(),
                     compact=compact_mode,
+                    with_tests=args.with_tests,
                 )
                 try:
                     bundle_path = Path.cwd().resolve() / bundle_file
@@ -647,6 +654,9 @@ def main(argv=None) -> int:
     original_execution_root = _execution.ROOT
     try:
         return _main_impl(argv)
+    except Exception as exc:
+        # A crash outside the guarded steps must still reach the AI chat.
+        return fail(_execution.describe_exception(exc))
     finally:
         os.chdir(original_cwd)
         ROOT = original_root

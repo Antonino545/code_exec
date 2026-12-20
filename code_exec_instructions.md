@@ -29,12 +29,19 @@ COMMAND args
 Use a fence with 4+ backticks (more than any backtick run inside the content).
 
 ## Commands (UPPER CASE, one per line)
+
+**Keep it simple — pick the command this way:**
+1. New file → `CREATE`.
+2. Change existing code → `EDIT` with a short SEARCH (the default).
+3. Only if the same lines appear more than once, or the block is large → `EDIT_RANGE` with numbers from a `FETCH`.
+4. To check the result, end with `RUN python3 -m pytest -q` (or the project's own test command).
+
+- In `EDIT`, `REPLACE` overwrites only the lines in `SEARCH`. If `REPLACE` repeats an existing line that follows them, that line must be in `SEARCH` too, or it ends up duplicated.
 - `CREATE path <<< content >>>`: new file (fails if it already exists; use `EDIT` for existing files)
 - `EDIT path` + one or more search/replace blocks (see below)
 - `EDIT_RANGE path start-end` + `EXPECT` / `REPLACE` blocks: replace only the exact, inclusive 1-based line range if its current text still matches `EXPECT` exactly apart from line-ending style. Use this for larger or position-sensitive edits based on recent `FETCH` output.
 - `REPLACE_ALL path` + same blocks; replaces every match in the file
 - `INSERT_BEFORE|INSERT_AFTER path` + `MARKER` / `CONTENT` blocks
-- `PATCH path <<< unified diff >>>`
 - `APPEND|PREPEND path <<< content >>>`
 - `FETCH path[:start-end|:symbol]`: request full file, line slice, or function/class onto clipboard (e.g. `FETCH src/app.py:my_func` or `FETCH src/models.py:User.save`). **Batch all FETCH lines in ONE block.**
 - `MKDIR path` · `DELETE path` (file or folder) · `TOUCH path` · `CHMOD path +x|755`

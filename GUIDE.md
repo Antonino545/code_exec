@@ -22,7 +22,7 @@
    # Or export as a clean folder with structural skeletons
    code-exec export-context --compact
    ```
-2. **Copy the AI instructions** to your clipboard:
+2. **Give your AI the instructions.** Install the skill once ([Gemini skill](https://gemini.google.com/customize/skills/d/18Cfp-WdiZdsnApekEtNapHo61Mf5gkR9?usp=sharing), or [`SKILL.md`](skills/code-exec/SKILL.md) for Claude) and skip this step, or copy them to your clipboard:
    ```bash
    code-exec -p
    # Or for smaller/local models:

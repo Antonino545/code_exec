@@ -391,15 +391,12 @@ class TestResilienceAndSecurity(unittest.TestCase):
         match1 = find_unique(doc, oversized_exact, "SEARCH", "big_file.py")
         self.assertEqual(doc[match1.start:match1.end], oversized_exact)
 
-        # 2. Oversized search with internal line drift matches via boundary anchors (Tier 8)
+        # 2. A line that differs in the middle must not be silently overwritten
         oversized_drift = [f"line_{i:03d} = {i}" for i in range(5, 70)]
         oversized_drift[30] = "line_035 = modified_internally"
-        oversized_drift_str = "\n".join(oversized_drift)
 
-        match2 = find_unique(doc, oversized_drift_str, "SEARCH", "big_file.py")
-        self.assertTrue(match2.fuzzy)
-        self.assertIn("boundary anchors", match2.note)
-        self.assertEqual(match2.line_range, (5, 69))
+        with self.assertRaisesRegex(OpError, "line 36 differs"):
+            find_unique(doc, "\n".join(oversized_drift), "SEARCH", "big_file.py")
 
     def test_wildcard_pattern_move(self):
         fs = RealFS(timeout=10)

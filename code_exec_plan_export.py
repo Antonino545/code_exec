@@ -48,6 +48,13 @@ DEFAULT_IGNORE_PATTERNS = [
     "*.pyc",
     "__pycache__",
     "__pycache__/",
+    ".venv/",
+    "venv/",
+    ".pytest_cache/",
+    ".ruff_cache/",
+    ".mypy_cache/",
+    ".tox/",
+    "target/",
     ".env*",
     # Lockfiles & package manager state
     "package-lock.json",
@@ -553,7 +560,23 @@ def _extract_php_skeleton(rel_name: str, lines: list[str]) -> str | None:
     return None
 
 
-def generate_skeleton(file_path: Path, max_lines: int = 40) -> str:
+def generate_skeleton(
+    file_path: Path, max_lines: int = 40, root: Path | None = None, fetch_hint: bool = True
+) -> str:
+    """
+    Outlines a file. With `root`, FETCH hints use the project-relative path.
+    `fetch_hint=False` drops the per-file hint when the caller states it once.
+    """
+    rel_name = file_path.relative_to(root).as_posix() if root else file_path.name
+    skeleton = _build_skeleton(file_path, max_lines, rel_name)
+    if not fetch_hint:
+        for marker in ("#", "//"):
+            hint = f"{marker} Use 'FETCH {rel_name}:<start>-<end>' to inspect full implementation\n"
+            skeleton = skeleton.replace(hint, "", 1)
+    return skeleton
+
+
+def _build_skeleton(file_path: Path, max_lines: int, rel_name: str) -> str:
     """Generates a compact structural outline of a file to minimize prompt tokens."""
     try:
         content = file_path.read_text(encoding="utf-8", errors="replace")
@@ -565,7 +588,6 @@ def generate_skeleton(file_path: Path, max_lines: int = 40) -> str:
         return content
 
     suffix = file_path.suffix.lower()
-    rel_name = file_path.name
 
     # Python: parse AST to extract function and class signatures
     if suffix == ".py":
@@ -831,7 +853,7 @@ def create_plan_folder(
         dest_file = target_dir / rel_path
         dest_file.parent.mkdir(parents=True, exist_ok=True)
         if compact:
-            file_body = generate_skeleton(file_path)
+            file_body = generate_skeleton(file_path, root=root)
             dest_file.write_text(file_body, encoding="utf-8")
         else:
             shutil.copy2(file_path, dest_file)
@@ -879,6 +901,17 @@ def create_plan_folder(
     }
 
 
+def _is_test_file(rel_path: Path) -> bool:
+    if any(part.lower() in {"tests", "test", "__tests__", "spec"} for part in rel_path.parts[:-1]):
+        return True
+    name = rel_path.name.lower()
+    return (
+        name.startswith("test_")
+        or any(mark in name for mark in ("_test.", ".test.", ".spec.", "_spec."))
+        or rel_path.stem.endswith(("Test", "Tests"))
+    )
+
+
 def create_plan_bundle(
     plan_text: str | None = None,
     output_file: str = "PROJECT_CONTEXT.md",
@@ -886,6 +919,7 @@ def create_plan_bundle(
     root: Path | None = None,
     export_all: bool = True,
     compact: bool = True,
+    with_tests: bool = False,
 ) -> dict[str, int | str | bool]:
     """
     Creates a single consolidated markdown bundle (PROJECT_CONTEXT.md) containing
@@ -964,23 +998,30 @@ def create_plan_bundle(
         "",
         "## File Index",
         "",
-        "| Path | Mode |",
-        "| :--- | :--- |",
     ]
 
-    for fp in included_files:
-        rel_posix = fp.relative_to(root).as_posix()
-        mode_str = "Skeleton" if compact else "Full"
-        bundle_sections.append(f"| `{rel_posix}` | {mode_str} |")
+    path_only = {
+        fp for fp in included_files
+        if compact and not with_tests and _is_test_file(fp.relative_to(root))
+    }
+    if compact:
+        bundle_sections[4:4] = [
+            "> Files below are outlines. To read code, emit `FETCH <path>:<start>-<end>` in a `code_exec` block,",
+            "> using each path exactly as listed.",
+        ]
+    bundle_sections.extend(f"- `{fp.relative_to(root).as_posix()}`" for fp in included_files if fp not in path_only)
+    if path_only:
+        bundle_sections.extend(["", "Test files (not outlined; FETCH one to see it):"])
+        bundle_sections.extend(f"- `{fp.relative_to(root).as_posix()}`" for fp in included_files if fp in path_only)
 
-    bundle_sections.append("")
-    bundle_sections.append("---")
-    bundle_sections.append("")
+    bundle_sections.extend(["", "---", ""])
 
     for fp in included_files:
+        if fp in path_only:
+            continue
         rel_posix = fp.relative_to(root).as_posix()
         if compact:
-            body = generate_skeleton(fp)
+            body = generate_skeleton(fp, root=root, fetch_hint=False)
         else:
             try:
                 body = fp.read_text(encoding="utf-8", errors="replace")
