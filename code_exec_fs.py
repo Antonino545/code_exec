@@ -366,16 +366,17 @@ class RealFS:
             run_env.update(extra_env)
 
         try:
-            result = subprocess.run(
-                actual_cmd,
-                shell=True,
-                cwd=ROOT,
-                timeout=limit,
-                env=run_env,
-                stdout=subprocess.PIPE,
-                stderr=subprocess.STDOUT,
-                text=True,
-            )
+            with ui.running(f"Running {command}"):
+                result = subprocess.run(
+                    actual_cmd,
+                    shell=True,
+                    cwd=ROOT,
+                    timeout=limit,
+                    env=run_env,
+                    stdout=subprocess.PIPE,
+                    stderr=subprocess.STDOUT,
+                    text=True,
+                )
         except subprocess.TimeoutExpired:
             raise CommandFailed(
                 f"Command timed out after {self.timeout}s: {actual_cmd}"
