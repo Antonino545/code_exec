@@ -212,6 +212,8 @@ def _main_impl(argv=None) -> int:
                         help="Install shell autocompletions for active shell (bash, zsh, fish)")
     parser.add_argument("--full", action="store_true",
                         help="Export full file contents in bundle instead of default compact skeletons")
+    parser.add_argument("--with-tests", dest="with_tests", action="store_true",
+                        help="With -b: outline test files too (by default only their paths are listed)")
     parser.add_argument("--verify", nargs="?", const="auto", default=None, metavar="CMD",
                         help="Run a verification command after applying (e.g. 'pytest'). "
                              "Pass 'auto' or omit the value to auto-detect from .code-exec-verify "
@@ -452,6 +454,7 @@ def _main_impl(argv=None) -> int:
                     ignore_filename=args.ignore_file,
                     root=Path.cwd().resolve(),
                     compact=compact_mode,
+                    with_tests=args.with_tests,
                 )
                 try:
                     bundle_path = Path.cwd().resolve() / bundle_file

@@ -16,6 +16,9 @@ import re
 import shutil
 import subprocess
 import sys
+import time
+import threading
+from contextlib import contextmanager
 from pathlib import Path
 from typing import TYPE_CHECKING
 
@@ -563,70 +566,34 @@ class TerminalUI:
             text = f"{c.paint(label, color, bold=bold)}{gap}{c.paint(args, c.SLATE)}"
             lines.append(self._line(f"{text} {note}" if note else text))
 
-        lines.append(self._divider("Workflow"))
-        lines.append(self._line(f"{c.paint('1.', c.CORAL, bold=True)} Run {c.paint('code-exec -p', c.CYAN)} to copy the AI instructions to your clipboard."))
-        lines.append(self._line(f"{c.paint('2.', c.CORAL, bold=True)} Ask your AI for a change; it returns one executable plan block."))
-        lines.append(self._line(f"{c.paint('3.', c.CORAL, bold=True)} Copy the plan, then run {c.paint('code-exec', c.GREEN, bold=True)} (or {c.paint('code-exec apply', c.GREEN)})."))
-
-        lines.append(self._divider("Plan commands"))
-        row("CREATE", "path", c.GREEN, "<<< content >>>", bold=True)
-        row("EDIT", "path", c.AMBER, "SEARCH <<<...>>> REPLACE <<<...>>>", bold=True)
-        row("EDIT_RANGE", "path start-end", c.AMBER, "EXPECT <<<...>>> REPLACE <<<...>>> (exact lines)", bold=True)
-        row("PATCH", "path", c.AMBER, "<<< unified diff >>>", bold=True)
-        row("REPLACE_ALL", "path", c.AMBER, "SEARCH <<<...>>> REPLACE <<<...>>>", bold=True)
-        row("FETCH", "path[:range]", c.CYAN, "(request file context to clipboard)", bold=True)
-        row("DELETE", "path", c.RED, "(file or folder)", bold=True)
-        row("MKDIR", "path", c.GREEN, "(create folder)", bold=True)
-        row("CHMOD", "path mode", c.CYAN, "(+x, 755, 644)", bold=True)
-        row("TOUCH", "path", c.GREEN, bold=True)
-        row("MOVE", "src -> dst", c.CYAN, bold=True)
-        row("RUN", "shell command", c.CORAL, bold=True)
-        row("COMMIT", "commit message", c.CYAN, "(stages only modified files)", bold=True)
+        lines.append(self._divider("How it works"))
+        lines.append(self._line(f"{c.paint('1.', c.CORAL, bold=True)} {c.paint('code-exec bundle', c.CYAN)}  copy your project, paste it into your AI chat"))
+        lines.append(self._line(f"{c.paint('2.', c.CORAL, bold=True)} {c.paint('code-exec -p', c.CYAN)}      copy the instructions (or install SKILL.md once)"))
+        lines.append(self._line(f"{c.paint('3.', c.CORAL, bold=True)} {c.paint('code-exec apply', c.GREEN)}   after copying the AI's reply"))
 
         lines.append(self._divider("Commands"))
-        row("code-exec", "Open the interactive launcher menu", c.WHITE)
+        row("code-exec", "Open the menu", c.WHITE)
         row("code-exec apply", "Apply the plan from your clipboard", c.WHITE)
-        row("code-exec bundle", "Export single PROJECT_CONTEXT.md & copy to clipboard", c.WHITE)
-        row("code-exec export-context", "Export clean context folder (files + tokens)", c.WHITE)
+        row("code-exec bundle", "Copy a compact project summary", c.WHITE)
+        row("code-exec watch", "Apply plans as you copy them", c.WHITE)
         row("code-exec undo", "Revert the last applied plan", c.WHITE)
-        row("code-exec update", "Install the latest version from GitHub", c.WHITE)
-        row("code-exec theme <name>", f"Set theme: {', '.join(c.themes)}", c.WHITE)
+        row("code-exec update", "Install the latest version", c.WHITE)
 
         lines.append(self._divider("Options"))
-        row("-b, --bundle", "Export single-file bundle & copy to clipboard", c.CYAN)
-        row("--diff", "Show a unified diff before applying", c.CYAN)
-        row("--tree", "Show the proposed folder/directory structure", c.CYAN)
-        row("--dry-run", "Validate the plan without modifying files", c.CYAN)
-        row("--check", "Parse and validate syntax only (no file lookups)", c.CYAN)
-        row("--yes", "Apply without asking for confirmation", c.CYAN)
-        row("--no-commit", "Skip the commit prompt", c.CYAN)
-        row("--export-context", "Export clean context folder (alias: export-concet)", c.CYAN)
-        row("--compact", "Export skeleton/summarized context (token saver)", c.CYAN)
-        row("--ignore-file <name>", "Specify custom ignore file (default: .code-exec-ignore)", c.CYAN)
-        row("--file <path>", "Read the plan from a file ('-' for stdin)", c.CYAN)
-        row("--prompt, -p", "Copy the AI instructions prompt", c.CYAN)
-        row("--commit-prompt, -c", "Copy a git diff prompt for AI commits", c.CYAN)
-        row("--help, -h", "Show this guide", c.CYAN)
+        row("-p, --prompt", "Copy the AI instructions (--short: compact)", c.CYAN)
+        row("-c, --commit-prompt", "Copy a diff prompt for a commit message", c.CYAN)
+        row("--diff", "Show changes before applying", c.CYAN)
+        row("--dry-run", "Preview without changing files", c.CYAN)
+        row("--yes", "Apply without asking", c.CYAN)
+        row("--with-tests", "bundle: outline test files too", c.CYAN)
+        row("--full", "bundle: include full file contents", c.CYAN)
         lines.append("")
-        self._card("code-exec · Quick Guide", "brand", lines)
+        self._card("code-exec · Help", "brand", lines)
 
     def banner(self) -> None:
         c = self.palette
-        art = [
-            r"  ____ ___  ____  _____   _______  _______ ____ ",
-            r" / ___/ _ \|  _ \| ____| | ____\ \/ / ____/ ___|",
-            r"| |  | | | | | | |  _|   |  _|  \  /|  _| | |   ",
-            r"| |__| |_| | |_| | |___  | |___ /  \| |___| |___",
-            r" \____\___/|____/|_____| |_____/_/\_\_____|\____|",
-        ]
-        shades = [c.CORAL, c.CORAL, c.CORAL, c.AMBER, c.AMBER]
         print()
-        for line, shade in zip(art, shades):
-            print(c.paint(line, shade, bold=True))
-        print(
-            f"  {c.paint('◆', c.CORAL)} {c.paint('Local Deterministic Coding Agent', c.SLATE)}"
-            f" {c.paint('·', c.SLATE)} {c.paint('v1.3', c.CYAN)}"
-        )
+        print(f"  {c.paint('◆', c.CORAL)} {c.paint('code-exec', c.WHITE, bold=True)} {c.paint('v1.3', c.SLATE)}")
         print()
 
     def header(self, root: Path) -> None:
@@ -670,60 +637,31 @@ class TerminalUI:
         c = self.palette
         self.header(root)
 
-        # 1. Onboarding Quick-Start Panel
-        repo_url = "https://github.com/antonino54/code_exec"
-        flow_lines = [
-            "",
-            f"  {c.paint('①', c.CORAL, bold=True)}  {c.paint('Export Context', c.WHITE, bold=True)}   Run {c.paint('code-exec bundle', c.CYAN, bold=True)} (menu b)",
-            f"     {c.paint('Creates PROJECT_CONTEXT.md & automatically copies it to your clipboard', c.SLATE)}",
-            "",
-            f"  {c.paint('②', c.CORAL, bold=True)}  {c.paint('Copy Prompt', c.WHITE, bold=True)}      Run {c.paint('code-exec -p', c.CYAN, bold=True)} (menu 3) or {c.paint('-p --short', c.CYAN, bold=True)} (menu 9)",
-            f"     {c.paint('Copies strict deterministic plan instructions to your clipboard', c.SLATE)}",
-            "",
-            f"  {c.paint('③', c.CORAL, bold=True)}  {c.paint('Send to Any AI', c.WHITE, bold=True)}   Attach bundle or Cmd+V directly into chat with instructions",
-            f"     {c.paint('Works with Claude, ChatGPT, Gemini, DeepSeek, and local LLMs', c.SLATE)}",
-            "",
-            f"  {c.paint('④', c.CORAL, bold=True)}  {c.paint('Apply Safely', c.WHITE, bold=True)}     Copy AI reply, then run {c.paint('code-exec apply', c.GREEN, bold=True)} (menu 1)",
-            f"     {c.paint('Validates in memory, previews unified diff, and commits atomically', c.SLATE)}",
-            "",
-            self._divider("Online Guide"),
-            f"  {c.paint('Web Docs:', c.SLATE)}  {c.paint(f'{repo_url}#readme', c.CYAN, bold=True)}  {c.paint('(or run: code-exec docs)', c.SLATE)}",
-            "",
+        def row(key: str, label: str, desc: str) -> str:
+            return f"  {c.paint(key, c.CORAL, bold=True)}  {c.paint(f'{label:<20}', c.WHITE, bold=True)}{c.paint(desc, c.SLATE)}"
+
+        lines = [
+            row("1", "Copy project", "paste into your AI chat"),
+            row("2", "Copy instructions", "paste into your AI chat"),
+            row("3", "Apply AI reply", "from your clipboard"),
+            self._divider(),
+            row("4", "Preview only", "no files changed"),
+            row("5", "Undo", "revert the last plan"),
+            row("6", "Watch clipboard", "apply plans as you copy"),
+            row("7", "Commit message", "copy a diff prompt"),
+            self._divider(),
+            row("h", "Help", "all commands and options"),
+            row("q", "Exit", ""),
         ]
-        self.render_panel(title=self._title("4-Step AI Workflow", "info"), lines=flow_lines)
-        print()
-
-        # 2. Categorized Menu Options
-        lines = [self._divider("Execution & Validation")]
-        row_fmt = lambda key, label, desc, flag: f"  {c.paint(key, c.CORAL, bold=True)}  {c.paint(f'{label:<17}', c.WHITE, bold=True)}{c.paint(f'{desc:<29}', c.SLATE)} {c.paint(flag, c.CYAN)}"
-
-        lines.append(row_fmt("1", "Apply plan", "read clipboard & execute", "apply"))
-        lines.append(row_fmt("w", "Watch mode", "listen for clipboard plans", "watch"))
-        lines.append(row_fmt("2", "Dry-run", "simulate without writing", "--dry-run"))
-        lines.append(row_fmt("6", "Undo changes", "revert last applied plan", "undo"))
-
-        lines.append(self._divider("Context & AI Helpers"))
-        lines.append(row_fmt("b", "Context bundle", "single-file PROJECT_CONTEXT.md", "bundle"))
-        lines.append(row_fmt("8", "Export folder", "clean context/ folder tree", "export-context"))
-        lines.append(row_fmt("3", "Copy prompt", "standard system prompt", "-p"))
-        lines.append(row_fmt("9", "Compact prompt", "short prompt for small models", "-p --short"))
-        lines.append(row_fmt("7", "Commit prompt", "stage diff prompt for AI", "-c"))
-
-        lines.append(self._divider("Documentation & Preferences"))
-        lines.append(row_fmt("4", "Quick guide", "terminal syntax & cheat-sheet", "-h"))
-        lines.append(row_fmt("d", "Online docs", "open GitHub guide in browser", "docs"))
-        lines.append(row_fmt("t", "Theme toggle", f"current: {c.current_theme}", "theme <name>"))
-        lines.append(row_fmt("5", "Check updates", "pull latest from GitHub", "update"))
-        lines.append(self._line(f"{c.paint('q', c.SLATE, bold=True)}  {c.paint('Exit', c.SLATE)}"))
-        lines.append("")
-
         self.render_panel(title=self._title("Actions", "brand"), lines=lines)
         print()
         try:
-            return self.prompt_choice("Choose an option [1-9/b/w/t/d/q]", default="q").lower()
+            choice = self.prompt_choice("Choose an option [1-7/h/q]", default="q").lower()
         except (EOFError, KeyboardInterrupt):
             print()
             return "q"
+        # Menu numbers -> action codes understood by the CLI dispatcher.
+        return {"1": "b", "2": "3", "3": "1", "4": "2", "5": "6", "6": "w", "7": "7", "h": "4"}.get(choice, choice)
 
     def open_web_guide(self) -> None:
         import webbrowser
@@ -922,6 +860,42 @@ class TerminalUI:
                 on_view_tree()
                 continue
             return answer in {"y", "yes"}
+
+    @contextmanager
+    def running(self, label: str = "Running", delay: float = 0.3):
+        """Spinner with elapsed seconds while a slow command runs (terminals only)."""
+        if not (hasattr(sys.stdout, "isatty") and sys.stdout.isatty()):
+            yield
+            return
+
+        done = threading.Event()
+        c = self.palette
+
+        def _animate() -> None:
+            start = time.monotonic()
+            if done.wait(delay):  # Fast commands finish without any flicker.
+                return
+            frames = "⠋⠙⠹⠸⠼⠴⠦⠧⠇⠏"
+            idx = 0
+            while not done.is_set():
+                elapsed = int(time.monotonic() - start)
+                sys.stdout.write(
+                    f"\r  {c.paint(frames[idx % len(frames)], c.CYAN)} {c.paint(label, c.WHITE)} "
+                    f"{c.paint(f'{elapsed}s', c.SLATE)}\033[K"
+                )
+                sys.stdout.flush()
+                idx += 1
+                done.wait(0.1)
+            sys.stdout.write("\r\033[K")
+            sys.stdout.flush()
+
+        thread = threading.Thread(target=_animate, daemon=True)
+        thread.start()
+        try:
+            yield
+        finally:
+            done.set()
+            thread.join(timeout=1)
 
     def searching(self, target: str):
         """Context manager displaying a live searching indicator during expensive scans."""

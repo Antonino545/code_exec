@@ -1247,6 +1247,22 @@ def detect_verification_command() -> str | None:
     return None
 
 
+def _trim_output(output: str, head: int = 40, tail: int = 150, max_chars: int = 24000) -> str:
+    """Keeps the start and end of long command output so retry prompts stay small."""
+    text = output.strip()
+    lines = text.splitlines()
+    if len(lines) > head + tail:
+        omitted = len(lines) - head - tail
+        text = "\n".join(lines[:head] + [f"... [{omitted} lines omitted] ..."] + lines[-tail:])
+    if len(text) > max_chars:
+        # Very long lines: cap by size too, favouring the end where summaries appear.
+        keep_head = max_chars // 4
+        keep_tail = max_chars - keep_head
+        omitted = len(text) - max_chars
+        text = f"{text[:keep_head]}\n... [{omitted} characters omitted] ...\n{text[-keep_tail:]}"
+    return text
+
+
 def copy_verification_error_to_clipboard(cmd: str, returncode: int, output: str, modified_files: list[str], *, recovery_details: str = "") -> None:
     """Formats verification failure into a structured AI retry prompt on the clipboard."""
     fence = chr(96) * 3
@@ -1256,7 +1272,7 @@ def copy_verification_error_to_clipboard(cmd: str, returncode: int, output: str,
         f"**Command executed:** `{cmd}` (exit code {returncode})\n\n"
         f"**Error Output:**\n"
         f"{fence}\n"
-        f"{output.strip()}\n"
+        f"{_trim_output(output)}\n"
         f"{fence}\n\n"
         f"### Recovery outcome:\n\n{_recovery_guidance('retained')}\n{recovery_details}\n\n"
         f"### Instructions for the fix:\n"
@@ -1378,15 +1394,16 @@ def apply_plan(operations: list[Operation], timeout: int, no_commit: bool = Fals
         if actual_verify_cmd:
             print(ui.palette.paint(f"\n  🔍 Running post-apply verification: {actual_verify_cmd} ...", ui.palette.CYAN, bold=True))
             try:
-                res = subprocess.run(
-                    actual_verify_cmd,
-                    shell=True,
-                    cwd=str(_project_root()),
-                    stdout=subprocess.PIPE,
-                    stderr=subprocess.STDOUT,
-                    text=True,
-                    timeout=timeout or 60,
-                )
+                with ui.running(f"Verifying with {actual_verify_cmd}"):
+                    res = subprocess.run(
+                        actual_verify_cmd,
+                        shell=True,
+                        cwd=str(_project_root()),
+                        stdout=subprocess.PIPE,
+                        stderr=subprocess.STDOUT,
+                        text=True,
+                        timeout=timeout or 60,
+                    )
                 if res.returncode != 0:
                     ui.error(f"Verification failed ({actual_verify_cmd}): exit code {res.returncode}")
                     print(res.stdout)

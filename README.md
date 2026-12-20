@@ -86,15 +86,15 @@ code-exec
 ```
 
 ```text
-╭─ code-exec · /path/to/project ─────────────────────────────╮
-│                                                            │
-│  1. Apply plan from clipboard                              │
-│  2. Dry-run validate plan from clipboard                   │
-│  3. Copy AI prompt instructions to clipboard (-p)          │
-│  4. Quick guide & syntax reference (-h)                    │
-│  q. Exit                                                   │
-│                                                            │
-╰────────────────────────────────────────────────────────────╯
+│  1  Copy project        paste into your AI chat      │
+│  2  Copy instructions   paste into your AI chat      │
+│  3  Apply AI reply      from your clipboard          │
+│  4  Preview only        no files changed             │
+│  5  Undo                revert the last plan         │
+│  6  Watch clipboard     apply plans as you copy      │
+│  7  Commit message      copy a diff prompt           │
+│  h  Help                all commands and options     │
+│  q  Exit                                             │
 ```
 
 ### 2. Direct CLI Execution
@@ -122,6 +122,9 @@ code-exec -c
 
 # Export single-file compact context bundle (auto-copies to clipboard!)
 code-exec bundle
+
+# Test files are listed by path only; outline them too when working on tests
+code-exec bundle --with-tests
 # Or short flag: code-exec -b
 
 # Validate plan without touching files
@@ -143,7 +146,17 @@ code-exec --file plan.txt
 cat plan.txt | code-exec --file - --yes
 ```
 
-### 3. Copy AI Prompt (`-p`)
+### 3. Teach your AI the plan format
+
+**Install the skill once (recommended):**
+
+- **Gemini:** open the [code-exec skill](https://gemini.google.com/customize/skills/d/18Cfp-WdiZdsnApekEtNapHo61Mf5gkR9?usp=sharing) and add it.
+- **Claude Code:** `cp -r skills/code-exec ~/.claude/skills/`
+- **Claude (web or desktop):** zip the `skills/code-exec` folder and upload it in the skills settings.
+
+The skill file is [`skills/code-exec/SKILL.md`](skills/code-exec/SKILL.md).
+
+**No skills in your AI? Copy the prompt (`-p`):**
 Copy the system instructions from `code_exec_instructions.md` straight to your clipboard so you can paste (`⌘V`) them into any AI chat:
 
 ```zsh
