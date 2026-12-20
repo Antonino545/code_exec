@@ -421,7 +421,8 @@ class TestImprovements(unittest.TestCase):
             self.assertEqual(code, 0)
             mock_ui.watch_plan_error.assert_called_once()
 
-    def test_watch_mode_notifies_validation_error(self):
+    @patch("code_exec_errors.set_clipboard")
+    def test_watch_mode_notifies_validation_error(self, _copy):
         """Verify watch mode triggers watch_validation_error when preflight raises OpError."""
         from code_exec_watch import watch_clipboard
         from code_exec_types import OpError
@@ -453,6 +454,27 @@ class TestImprovements(unittest.TestCase):
             )
             self.assertEqual(code, 0)
             mock_ui.watch_validation_error.assert_called_once()
+
+    def test_watch_copies_extraction_error_once_and_only_for_real_plans(self):
+        from code_exec_watch import watch_clipboard
+        from unittest.mock import MagicMock
+
+        def run(clip):
+            clips = ["Initial", clip]
+            mock_ui = MagicMock()
+            mock_ui.palette = ui.palette
+            with patch("code_exec_watch.get_clipboard", side_effect=lambda: clips.pop(0) if clips else clip), \
+                 patch("code_exec_watch.get_clipboard_change_count", return_value=None), \
+                 patch("code_exec_watch.time.sleep", return_value=None), \
+                 patch("code_exec_errors.set_clipboard") as copy:
+                watch_clipboard(MagicMock(), self.test_root, mock_ui, preflight_fn=None,
+                                apply_plan_fn=None, generate_diff_fn=None, poll_interval=0, max_loops=3)
+            return copy
+
+        copy = run("```code_exec\nEDIT a.py\nSEARCH <<<\nx")
+        copy.assert_called_once()
+        self.assertIn("unclosed", copy.call_args[0][0])
+        run("I use code-exec, here is an EDIT note").assert_not_called()
 
     def test_watch_detects_plan_already_on_clipboard_at_startup(self):
         """Verify watch mode immediately detects a plan that was already copied before watch started."""
@@ -564,10 +586,10 @@ class TestImprovements(unittest.TestCase):
         from code_exec_ui import send_notification
         for platform, executable in (("darwin", "osascript"), ("linux", "notify-send"), ("win32", "powershell")):
             with self.subTest(platform=platform), \
-                 patch("code_exec_ui.sys.platform", platform), \
-                 patch("code_exec_ui.shutil.which", return_value="/mock/notify-send"), \
-                 patch("code_exec_ui.play_system_sound"), \
-                 patch("code_exec_ui.subprocess.run") as mock_run:
+                 patch("code_exec_ui_notify.sys.platform", platform), \
+                 patch("code_exec_ui_notify.shutil.which", return_value="/mock/notify-send"), \
+                 patch("code_exec_ui_notify.play_system_sound"), \
+                 patch("code_exec_ui_notify.subprocess.run") as mock_run:
                 mock_run.return_value.returncode = 0
                 res = send_notification("code-exec test", "test message", subtitle="Sub", is_error=False)
                 self.assertTrue(res)
@@ -577,10 +599,10 @@ class TestImprovements(unittest.TestCase):
     def test_send_notification_without_linux_backend_returns_false(self):
         """Headless Linux does not require a desktop notification utility."""
         from code_exec_ui import send_notification
-        with patch("code_exec_ui.sys.platform", "linux"), \
-             patch("code_exec_ui.shutil.which", return_value=None), \
-             patch("code_exec_ui.play_system_sound"), \
-             patch("code_exec_ui.subprocess.run") as mock_run:
+        with patch("code_exec_ui_notify.sys.platform", "linux"), \
+             patch("code_exec_ui_notify.shutil.which", return_value=None), \
+             patch("code_exec_ui_notify.play_system_sound"), \
+             patch("code_exec_ui_notify.subprocess.run") as mock_run:
             self.assertFalse(send_notification("code-exec test", "test message"))
             mock_run.assert_not_called()
 
@@ -589,10 +611,10 @@ class TestImprovements(unittest.TestCase):
         from code_exec_ui import send_notification
         for error in (FileNotFoundError("tool missing"), subprocess.TimeoutExpired("notification", 3)):
             with self.subTest(error=error), \
-                 patch("code_exec_ui.sys.platform", "linux"), \
-                 patch("code_exec_ui.shutil.which", return_value="/mock/notify-send"), \
-                 patch("code_exec_ui.play_system_sound"), \
-                 patch("code_exec_ui.subprocess.run", side_effect=error):
+                 patch("code_exec_ui_notify.sys.platform", "linux"), \
+                 patch("code_exec_ui_notify.shutil.which", return_value="/mock/notify-send"), \
+                 patch("code_exec_ui_notify.play_system_sound"), \
+                 patch("code_exec_ui_notify.subprocess.run", side_effect=error):
                 self.assertFalse(send_notification("code-exec test", "test message"))
 
     def test_ui_menu_option_w_launches_watch(self):

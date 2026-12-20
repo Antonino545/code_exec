@@ -252,7 +252,7 @@ class TestRepeatedErrorFileInjection(unittest.TestCase):
         """On the 1st failure the clipboard prompt should NOT contain the file content section."""
         from code_exec import copy_error_to_clipboard
         with patch("code_exec.set_clipboard") as mock_set:
-            copy_error_to_clipboard("ERR|SEARCH_NOT_FOUND|code_exec.py (first line: 'import re')")
+            copy_error_to_clipboard("ERR|SEARCH_NOT_FOUND|code_exec_types.py (first line: 'import re')")
         prompt = mock_set.call_args[0][0]
         self.assertNotIn("Repeated failure", prompt)
         self.assertNotIn("full file content", prompt.lower())
@@ -262,27 +262,27 @@ class TestRepeatedErrorFileInjection(unittest.TestCase):
         from code_exec import copy_error_to_clipboard
         # First call — sets count to 1
         with patch("code_exec.set_clipboard"):
-            copy_error_to_clipboard("ERR|SEARCH_NOT_FOUND|code_exec.py (first line: 'import re')")
+            copy_error_to_clipboard("ERR|SEARCH_NOT_FOUND|code_exec_types.py (first line: 'import re')")
         # Second call — count becomes 2, triggers injection
         with patch("code_exec.set_clipboard") as mock_set:
             with patch("code_exec_ui.ui.repeated_error_file_attached") as mock_ui:
-                copy_error_to_clipboard("ERR|SEARCH_NOT_FOUND|code_exec.py (first line: 'import re')")
+                copy_error_to_clipboard("ERR|SEARCH_NOT_FOUND|code_exec_types.py (first line: 'import re')")
         prompt = mock_set.call_args[0][0]
         # Must contain the file attachment section
         self.assertIn("Repeated failure", prompt)
         self.assertIn("2 times", prompt)
-        # Must contain actual file content (code_exec.py starts with #!/usr/bin/env python3)
-        self.assertIn("#!/usr/bin/env python3", prompt)
+        # Must contain actual file content (a short file is still attached whole)
+        self.assertIn("ALLOWED_RUN_COMMAND_PREFIXES = (", prompt)
         # UI card must be called
         mock_ui.assert_called_once()
         call_args = mock_ui.call_args[0]
-        self.assertEqual(call_args[0], "code_exec.py")
+        self.assertEqual(call_args[0], "code_exec_types.py")
         self.assertEqual(call_args[1], 2)
 
     def test_third_failure_shows_correct_attempt_count(self):
         """3rd failure shows '3 times' in the prompt."""
         from code_exec import copy_error_to_clipboard
-        error = "ERR|SEARCH_NOT_FOUND|code_exec.py (first line: 'import os')"
+        error = "ERR|SEARCH_NOT_FOUND|code_exec_types.py (first line: 'import os')"
         for _ in range(2):
             with patch("code_exec.set_clipboard"):
                 with patch("code_exec_ui.ui.repeated_error_file_attached"):
@@ -300,10 +300,10 @@ class TestRepeatedErrorFileInjection(unittest.TestCase):
         for _ in range(2):
             with patch("code_exec.set_clipboard"):
                 with patch("code_exec_ui.ui.repeated_error_file_attached"):
-                    copy_error_to_clipboard("ERR|SEARCH_NOT_FOUND|code_exec.py (x)")
+                    copy_error_to_clipboard("ERR|SEARCH_NOT_FOUND|code_exec_types.py (x)")
         # First failure with FILE_NOT_FOUND — should NOT trigger attachment
         with patch("code_exec.set_clipboard") as mock_set:
-            copy_error_to_clipboard("ERR|FILE_NOT_FOUND|code_exec.py")
+            copy_error_to_clipboard("ERR|FILE_NOT_FOUND|code_exec_types.py")
         prompt = mock_set.call_args[0][0]
         # FILE_NOT_FOUND count is only 1, so no attachment
         self.assertNotIn("Repeated failure", prompt)
@@ -311,9 +311,9 @@ class TestRepeatedErrorFileInjection(unittest.TestCase):
     def test_different_files_tracked_independently(self):
         """Failures on different files don't cross-contaminate the counter."""
         from code_exec import copy_error_to_clipboard
-        # Fail once on code_exec.py
+        # Fail once on code_exec_types.py
         with patch("code_exec.set_clipboard"):
-            copy_error_to_clipboard("ERR|SEARCH_NOT_FOUND|code_exec.py (x)")
+            copy_error_to_clipboard("ERR|SEARCH_NOT_FOUND|code_exec_types.py (x)")
         # Fail once on a different file — should NOT trigger attachment
         with patch("code_exec.set_clipboard") as mock_set:
             copy_error_to_clipboard("ERR|SEARCH_NOT_FOUND|code_exec_ui.py (x)")
@@ -346,7 +346,7 @@ class TestSmartPathPrefixRecovery(Base):
         # We need a real file that exists without the prefix.
         # code_exec.py exists at ROOT; use it.
         plan = "DELETE src/code_exec.py"
-        with patch("code_exec_parser._warn") as mock_warn:
+        with patch("code_exec_sanitize._warn") as mock_warn:
             result = ops(plan)
         # The path should have been corrected to code_exec.py
         warnings = [call[0][0] for call in mock_warn.call_args_list]
@@ -356,7 +356,7 @@ class TestSmartPathPrefixRecovery(Base):
 
     def test_app_prefix_stripped_when_file_exists_without_it(self):
         plan = "DELETE app/code_exec.py"
-        with patch("code_exec_parser._warn") as mock_warn:
+        with patch("code_exec_sanitize._warn") as mock_warn:
             result = ops(plan)
         warnings = [call[0][0] for call in mock_warn.call_args_list]
         prefix_warnings = [w for w in warnings if "prefix" in w and "stripped" in w]
@@ -372,7 +372,7 @@ class TestSmartPathPrefixRecovery(Base):
 
     def test_home_relative_path_warns(self):
         """~/... paths should trigger a warning (they'll still fail at safe_path)."""
-        with patch("code_exec_parser._warn") as mock_warn:
+        with patch("code_exec_sanitize._warn") as mock_warn:
             ops("DELETE ~/some/path.py")
         warnings = [call[0][0] for call in mock_warn.call_args_list]
         home_warnings = [w for w in warnings if "home-relative" in w]
@@ -380,7 +380,7 @@ class TestSmartPathPrefixRecovery(Base):
 
     def test_lib_prefix_stripped_when_file_exists(self):
         plan = "DELETE lib/code_exec.py"
-        with patch("code_exec_parser._warn") as mock_warn:
+        with patch("code_exec_sanitize._warn") as mock_warn:
             result = ops(plan)
         warnings = [call[0][0] for call in mock_warn.call_args_list]
         prefix_warnings = [w for w in warnings if "prefix" in w and "stripped" in w]
@@ -389,7 +389,7 @@ class TestSmartPathPrefixRecovery(Base):
 
     def test_project_root_prefix_stripped(self):
         plan = "DELETE code_exec/code_exec.py"
-        with patch("code_exec_parser._warn") as mock_warn:
+        with patch("code_exec_sanitize._warn") as mock_warn:
             result = ops(plan)
         warnings = [call[0][0] for call in mock_warn.call_args_list]
         self.assertTrue(any("stripped" in w for w in warnings))
@@ -397,7 +397,7 @@ class TestSmartPathPrefixRecovery(Base):
 
     def test_hyphen_underscore_typo_recovered(self):
         plan = "DELETE code-exec-updater.py"
-        with patch("code_exec_parser._warn") as mock_warn:
+        with patch("code_exec_sanitize._warn") as mock_warn:
             result = ops(plan)
         warnings = [call[0][0] for call in mock_warn.call_args_list]
         self.assertTrue(any("adjusted" in w for w in warnings))
@@ -405,7 +405,7 @@ class TestSmartPathPrefixRecovery(Base):
 
     def test_omitted_directory_restored_via_suffix(self):
         plan = "FETCH test_code_exec_parser.py"
-        with patch("code_exec_parser._warn") as mock_warn:
+        with patch("code_exec_sanitize._warn") as mock_warn:
             result = ops(plan)
         warnings = [call[0][0] for call in mock_warn.call_args_list]
         self.assertTrue(any("resolved" in w for w in warnings))
@@ -413,7 +413,7 @@ class TestSmartPathPrefixRecovery(Base):
 
     def test_missing_extension_restored(self):
         plan = "FETCH code_exec_updater"
-        with patch("code_exec_parser._warn") as mock_warn:
+        with patch("code_exec_sanitize._warn") as mock_warn:
             result = ops(plan)
         warnings = [call[0][0] for call in mock_warn.call_args_list]
         self.assertTrue(any("extension" in w for w in warnings))
@@ -762,7 +762,7 @@ class TestErrorGuidanceRegression(unittest.TestCase):
             "import WarningIcon from '@mui/icons-material/Warning';",
             "import { useTranslation } from 'react-i18next';",
         ]
-        for i in range(5, 150):
+        for i in range(5, 180):
             needle_lines.append(f'  const value_{i} = useMemo(() => compute({i}), []);')
         needle_lines.extend([
             '  return <Box><WarningIcon /><Typography>{msg}</Typography></Box>;',
@@ -778,6 +778,12 @@ class TestErrorGuidanceRegression(unittest.TestCase):
         self.assertLess(elapsed, 1.0, f"Search took too long ({elapsed:.2f}s); boundary anchors should be instant")
         self.assertTrue(res.fuzzy)
         self.assertIn("boundary anchors", res.note)
+
+        # A SEARCH that skips lines of the file would delete them: reject it
+        from code_exec_types import OpError
+        shortened = "\n".join(needle_lines[:100] + needle_lines[130:]) + "\n"
+        with self.assertRaisesRegex(OpError, "differs"):
+            find_unique(doc, shortened, "SEARCH", "TransitProblemBanner.jsx")
 
 
 if __name__ == "__main__":

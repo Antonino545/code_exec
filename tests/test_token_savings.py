@@ -71,7 +71,8 @@ class TokenSavingsTests(unittest.TestCase):
         skill = (repo / "skills/code-exec/SKILL.md").read_text(encoding="utf-8")
         _, header, body = skill.split("---\n", 2)
         self.assertIn("name: code-exec", header)
-        self.assertEqual(body.lstrip("\n"), (repo / "code_exec_instructions.md").read_text(encoding="utf-8"))
+        self.assertEqual(body.lstrip("\n"), (repo / "code_exec_instructions.md").read_text(encoding="utf-8"),
+                         "Edit code_exec_instructions.md, then run: python3 scripts/build_skill.py")
 
     def test_command_line_numbers_match_the_menu(self):
         with tempfile.TemporaryDirectory() as tmp, patch.object(code_exec, "ui", MagicMock()), \
