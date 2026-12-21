@@ -162,7 +162,7 @@ FETCH src/components/Header.jsx:Header
 ## 7. RUN and COMMIT
 
 - Add `RUN` only when the request needs it. Never invent a test command or claim a check passed.
-- Direct test and check tools (`pytest`, `python3 -m unittest`, `cargo test`, `ruff check`) run automatically.
+- What `RUN` needs depends on the user's permission mode: recognised tests, linters and builds may run sandboxed (no network, no writes outside the project); network, install, destructive, git-changing, unrecognised and shell-syntax commands need the user's approval.
 - Installs, npm/pnpm/yarn scripts (including `npm test`), custom commands and shell syntax (chaining, redirection, substitution) need the user's approval in a terminal, even with `--yes`.
 - Dangerous patterns (`rm -rf`, `sudo`, `curl | sh`) are forbidden.
 

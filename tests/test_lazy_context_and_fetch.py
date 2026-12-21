@@ -1,4 +1,5 @@
 #!/usr/bin/env python3
+import subprocess
 import sys
 import unittest
 from pathlib import Path
@@ -6,7 +7,7 @@ from unittest.mock import patch
 
 from code_exec_types import Operation, OpError, ROOT
 import code_exec_parser as p
-from code_exec_plan_export import generate_skeleton, create_plan_folder
+from code_exec_plan_export import generate_skeleton, create_plan_folder, ensure_git_exclude_entry
 from code_exec import handle_fetch_operations, apply_plan, main
 
 p.PRINT_WARNINGS = False
@@ -16,6 +17,8 @@ class TestLazyContextAndFetch(unittest.TestCase):
     def setUp(self):
         self.scratch = ROOT / "_test_scratch_fetch"
         self.scratch.mkdir(parents=True, exist_ok=True)
+        # Own repository, so exports never write into this project's .git/info/exclude
+        subprocess.run(["git", "init", "-q"], cwd=self.scratch, check=True)
         self.sample_py = self.scratch / "sample.py"
         self.sample_py.write_text(
             '"""Sample module docstring."""\n'
@@ -260,17 +263,26 @@ class TestLazyContextAndFetch(unittest.TestCase):
         self.assertTrue(index_file.is_file())
         self.assertIn("Project Skeleton Index", index_file.read_text(encoding="utf-8"))
 
-    def test_context_folder_automatically_added_to_gitignore(self):
+    def test_context_folder_automatically_added_to_git_exclude(self):
         gitignore = self.scratch / ".gitignore"
         gitignore.write_text("node_modules/\n", encoding="utf-8")
-        create_plan_folder(
-            root=self.scratch,
-            output_dirname="context",
-            export_all=True,
-        )
-        content = gitignore.read_text(encoding="utf-8")
-        self.assertIn("context/", content)
-        self.assertIn(".code_exec/", content)
+        create_plan_folder(root=self.scratch, output_dirname="context", export_all=True)
+        create_plan_folder(root=self.scratch, output_dirname="context", export_all=True)
+
+        exclude = (self.scratch / ".git" / "info" / "exclude").read_text(encoding="utf-8").splitlines()
+        self.assertEqual(exclude.count("context/"), 1)
+        self.assertEqual(exclude.count(".code_exec/"), 1)
+        self.assertEqual(gitignore.read_text(encoding="utf-8"), "node_modules/\n")
+
+    def test_git_exclude_from_subfolder_anchors_nested_paths(self):
+        sub = self.scratch / "pkg"
+        sub.mkdir()
+        self.assertTrue(ensure_git_exclude_entry(sub, "out/context"))
+        self.assertFalse(ensure_git_exclude_entry(sub, "out/context"))
+
+        exclude = (self.scratch / ".git" / "info" / "exclude").read_text(encoding="utf-8").splitlines()
+        self.assertIn("pkg/out/context/", exclude)
+        self.assertFalse((sub / ".gitignore").exists())
 
     def test_cli_fetch_action(self):
         rel_path = f"_test_scratch_fetch/sample.py:2-4"
