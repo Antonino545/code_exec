@@ -3,9 +3,10 @@ code_exec_ui_messages.py - Status cards: results, watch events and errors.
 """
 from __future__ import annotations
 
-import shutil
+import re
 import sys
 from pathlib import Path
+from code_exec_ui_base import sanitize
 from code_exec_ui_notify import play_system_sound, send_notification
 
 
@@ -29,7 +30,7 @@ class MessageMixin:
             lines.append(self._line(f"  • {c.paint(target, c.WHITE, bold=True)}: {rng_str} ({c.paint(f'{pct}% similarity', c.AMBER)})"))
         lines.append(self._line(""))
         lines.append(self._tip("Verify these modified regions with 'git diff' to ensure intent was preserved."))
-        self._card("🛡️ Fuzzy Match Audit", "warn", lines)
+        self._card("Fuzzy match audit", "warn", lines)
 
     def instructions_copied(self, path: Path) -> None:
         c = self.palette
@@ -63,7 +64,7 @@ class MessageMixin:
             ),
         ]
         self._card(
-            f"⚠️  Repeated failure ({ordinal} attempt) — file attached",
+            f"Repeated failure ({ordinal} attempt): file attached",
             "warn",
             lines,
             file=sys.stderr,
@@ -161,6 +162,8 @@ class MessageMixin:
             self._tip("Press Ctrl+C or enter 'q' at any prompt to exit watch mode."),
         ]
         self._card("Clipboard Watch Active", "info", lines)
+        if self.mode == "auto":
+            self.warn("Auto-apply is ON: safe changes from any plan you copy are applied without asking.")
 
     def watch_plan_detected(self, op_count: int, file_count: int) -> None:
         c = self.palette
@@ -207,7 +210,7 @@ class MessageMixin:
         lines = [
             self._line("Plan execution failed!", c.RED, bold=True),
             self._kv("Error", c.paint(message, c.AMBER)),
-            self._tip("Changes rolled back. Diagnostic copied to clipboard."),
+            self._tip("The clipboard diagnostic says what was recovered."),
         ]
         self._card("Plan Failed · Not Okay", "err", lines)
         send_notification(
@@ -260,7 +263,9 @@ class MessageMixin:
 
     def warn(self, message: str) -> None:
         c = self.palette
-        print(c.paint(f"  ▲ {message}", c.AMBER, bold=True))
+        self.note(c.paint(message, c.AMBER, bold=True), "warn")
+
+    MAX_ERROR_ROWS = 60
 
     def _error_lines(self, message: str, rule_w: int) -> list[str]:
         """Colourise a diagnostic: ERR| tokens, similarity matches and embedded diffs."""
@@ -268,8 +273,9 @@ class MessageMixin:
         c = self.palette
         out: list[str] = []
         in_diff = False
-        usable_w = max(45, rule_w - 6)
+        usable_w = max(16, rule_w - 6)
         for line in message.split("\n"):
+            line = sanitize(line)
             stripped = line.strip()
             if not stripped:
                 out.append("")
@@ -296,7 +302,7 @@ class MessageMixin:
 
                 err_badge = c.paint(f"ERR|{err_code}", c.AMBER, bold=True)
                 if err_detail:
-                    detail_w = max(35, usable_w - 6)
+                    detail_w = max(12, usable_w - 6)
                     wrapped = textwrap.wrap(err_detail, width=detail_w)
                     if wrapped:
                         out.append(self._line(f"{err_badge}  {c.paint(wrapped[0], c.WHITE)}"))
@@ -325,8 +331,12 @@ class MessageMixin:
 
     def error(self, message: str) -> None:
         c = self.palette
-        rule_w = max(shutil.get_terminal_size((80, 24)).columns - 10, 60)
+        rule_w = self._inner(self.WIDE_COLS)
         lines = self._error_lines(message, rule_w=rule_w)
+        # Long coded diagnostics are also on the clipboard, so shorten them on screen.
+        if "ERR|" in message and len(lines) > self.MAX_ERROR_ROWS:
+            hidden = len(lines) - self.MAX_ERROR_ROWS
+            lines = lines[:self.MAX_ERROR_ROWS] + [self._line(f"… {hidden} more lines in the clipboard diagnostic", c.SLATE)]
         lines += ["", self._divider()]
         hint = self._error_hint(message)
         if hint:
@@ -334,11 +344,21 @@ class MessageMixin:
         lines.append(self._line(f"{c.paint('●', c.SLATE)} {c.paint('Diagnostics prompt copied to clipboard for your AI chat.', c.SLATE)}"))
         self._card("Execution / validation error", "err", lines, wide=True, file=sys.stderr)
 
+    @staticmethod
+    def _short_failure(error: str) -> str:
+        """The command's output was already printed above, so do not repeat it."""
+        summary, marker, _ = sanitize(error).partition("\nOutput:")
+        summary = re.sub(r" {2,}", " ", summary).strip()
+        return summary + ("\nFull output is above and in the clipboard diagnostic." if marker else "")
+
+    def _not_completed(self) -> list[str]:
+        pending = self.pending_lines()
+        return ["", self._divider("Not completed")] + pending if pending else []
+
     def command_failed(self, error: str, backup_dir: Path | None, *, changes_kept: bool = True, recovery_saved: bool | None = None) -> None:
         c = self.palette
         print(self.panel_bottom(), file=sys.stderr)  # close the "Executing" panel
-        lines = [
-            self._line(error, c.RED),
+        lines = [self._line(part, c.RED) for part in self._short_failure(error).split("\n")] + [
             self._line("Stopped. Earlier file changes kept." if changes_kept else "Stopped. No journaled file changes applied.", c.AMBER),
         ]
         if changes_kept and recovery_saved is not None:
@@ -346,13 +366,14 @@ class MessageMixin:
             lines.append(self._line(message, c.AMBER))
         if backup_dir is not None:
             lines.append(self._kv("Backups", c.paint(str(backup_dir), c.SLATE)))
+        lines += self._not_completed()
         self._card("Command failed", "err", lines, file=sys.stderr)
 
     def apply_interrupted(self, exc: Exception) -> None:
         c = self.palette
         print(self.panel_bottom(), file=sys.stderr)  # close the "Executing" panel
         msg = "Execution interrupted by user." if isinstance(exc, KeyboardInterrupt) else str(exc)
-        self._card("Interrupted", "err", [self._line(msg, c.RED)], file=sys.stderr)
+        self._card("Interrupted", "err", [self._line(msg, c.RED)] + self._not_completed(), file=sys.stderr)
 
     def rollback_report(
         self,

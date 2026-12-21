@@ -39,7 +39,7 @@ COMMAND path [<<< content >>>]
 - `FETCH path[:start-end|:symbol]` — request full file, line slice, or function/class (e.g. `FETCH src/app.py:my_func`). **Batch all needed FETCH lines in ONE block**.
 - `MKDIR path` · `DELETE path` · `TOUCH path` · `CHMOD path +x|755`
 - `MOVE|COPY|RENAME src -> dst` (globs OK: `MOVE test* -> dest/`)
-- `RUN cmd` — direct test/check tools (`pytest`, `python3 -m unittest`, `ruff check`) run automatically. Installs, npm/pnpm/yarn scripts (including `npm test`), custom commands/curl, malformed quoting, and shell syntax require interactive terminal approval (`accept`), even with `--yes`; otherwise denied. Dangerous patterns remain forbidden.
+- `RUN cmd` — What `RUN` needs depends on the user's permission mode: recognised tests, linters and builds may run sandboxed (no network, no writes outside the project); network, install, destructive, git-changing, unrecognised and shell-syntax commands need the user's approval. Forbidden patterns are always rejected.
 - `COMMIT type(scope): message` — last line only, after file ops
 
 ## REPLACE_SYMBOL block (use it for whole functions and methods)
@@ -105,7 +105,7 @@ Use one operation per distinct change. For edits at separate locations in one fi
 - **Never use generic anchors** (`pass`, `}`, `return`, bare HTML tags) — they match everywhere.
 - **Paths are project-relative** (`src/app.py`). Never guess; never use `~/`, `/`, or `..`.
 - **Raw ASCII only (no LaTeX/HTML escapes):** NEVER use `\vert{}\vert{}`, `\&\&`, `&amp;&amp;`, `\leq`, etc. Always write literal `||`, `&&`, `|`, `&`, `<`, `>`, `<=`, `>=`, `!=`, `%`.
-- **RUN approval:** Use only needed commands. Installs, project scripts, custom commands, and shell syntax require terminal approval; `--yes` does not bypass it. Command side effects are not automatically reversible.
+- **RUN approval:** Use only needed commands. Risky commands require approval even with `--yes`. Command side effects are not undone.
 - No plan prose or explanations inside the block. Source comments are fine when they belong in the changed file.
 
 ## Errors → clipboard retry

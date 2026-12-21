@@ -12,7 +12,14 @@ import tempfile
 from datetime import datetime
 from pathlib import Path
 
-from code_exec_sandbox import build_sandboxed_command, validate_run_command
+from code_exec_policy import ALLOW, classify_command
+from code_exec_sandbox import (
+    build_sandboxed_command,
+    build_strict_command,
+    sandbox_available,
+    validate_run_command,
+)
+from code_exec_settings import config_dir
 from code_exec_types import (
     CommandFailed,
     OpError,
@@ -87,6 +94,10 @@ def safe_path(value: str, *, follow_leaf: bool = True) -> Path:
 
     if any(part.lower() in PROTECTED_NAMES for part in relative.parts):
         raise OpError(f"ERR|PROTECTED_PATH|{value} - Refusing to touch protected path: {value}")
+
+    settings = config_dir().resolve()
+    if resolved == settings or settings in resolved.parents:
+        raise OpError(f"ERR|PROTECTED_PATH|{value} - Refusing to touch code-exec's own settings")
 
     # Guard sensitive and secret files
     file_name = resolved.name.lower()
@@ -287,8 +298,13 @@ class VirtualFS(PlanFS):
 class RealFS(PlanFS):
     """Applies operations for real and records how to undo each one."""
 
-    def __init__(self, timeout: int):
+    def __init__(self, timeout: int, mode: str = "ask", approved: frozenset = frozenset(),
+                 remembered: frozenset = frozenset()):
         self.timeout = timeout
+        self.mode = mode
+        self.approved = approved      # answered yes on the approval screen
+        self.remembered = remembered  # "don't ask again" from earlier runs
+        self.auto_ran: list[str] = []
         self.journal: list[tuple] = []
         self.backup_dir: Path | None = None
         self.ran_commands: list[str] = []
@@ -411,7 +427,20 @@ class RealFS(PlanFS):
         needs_prompt = validate_run_command(command)
         ui.command(command)
 
-        if needs_prompt:
+        remembered = command in self.remembered
+        strict = False
+        if command not in self.approved:
+            if remembered:
+                # Saved approvals skip the question, but stay confined when possible.
+                strict = sandbox_available(ROOT) and classify_command(command)[0] != "risky"
+                needs_prompt = needs_prompt and not strict
+            elif self.mode == "auto" and sandbox_available(ROOT):
+                strict = classify_command(command)[0] == ALLOW
+                needs_prompt = not strict
+            elif self.mode == "auto":
+                needs_prompt = True
+
+        if needs_prompt and command not in self.approved and not remembered:
             if not sys.stdin.isatty():
                 raise CommandFailed(f"Execution denied: interactive terminal approval required for: {command}")
             c = ui.palette
@@ -423,13 +452,19 @@ class RealFS(PlanFS):
             if ans not in {"y", "yes", "accept", "a", "ok"}:
                 raise CommandFailed(f"Execution denied by user for: {command}")
 
-        actual_cmd, extra_env = build_sandboxed_command(command, needs_prompt)
+        if strict:
+            actual_cmd, run_env = build_strict_command(command, ROOT)
+            shown_cmd = f"{command} (sandboxed; --mode ask runs it with your approval)"
+            self.auto_ran.append(command)
+        else:
+            actual_cmd, extra_env = build_sandboxed_command(command, needs_prompt)
+            shown_cmd = actual_cmd
+            run_env = os.environ.copy()
+            if extra_env:
+                run_env.update(extra_env)
 
-        self.ran_commands.append(actual_cmd)
+        self.ran_commands.append(command if strict else actual_cmd)
         limit = self.timeout or None
-        run_env = os.environ.copy()
-        if extra_env:
-            run_env.update(extra_env)
 
         try:
             with ui.running(f"Running {command}"):
@@ -445,10 +480,10 @@ class RealFS(PlanFS):
                 )
         except subprocess.TimeoutExpired:
             raise CommandFailed(
-                f"Command timed out after {self.timeout}s: {actual_cmd}"
+                f"Command timed out after {self.timeout}s: {shown_cmd}"
             ) from None
         except OSError as exc:
-            raise CommandFailed(f"Cannot execute command: {actual_cmd}: {exc}") from None
+            raise CommandFailed(f"Cannot execute command: {shown_cmd}: {exc}") from None
 
         stdout_text = getattr(result, "stdout", "")
         if isinstance(stdout_text, str) and stdout_text:
@@ -471,7 +506,7 @@ class RealFS(PlanFS):
                 pass
 
         if getattr(result, "returncode", 0) != 0:
-            err_msg = f"Command failed (exit {result.returncode}): {actual_cmd}"
+            err_msg = f"Command failed (exit {result.returncode}): {shown_cmd}"
             if isinstance(stdout_text, str) and stdout_text.strip():
                 err_msg += f"\n\nOutput:\n{stdout_text.strip()}"
             raise CommandFailed(err_msg)

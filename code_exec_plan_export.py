@@ -4,6 +4,7 @@ import fnmatch
 import os
 import re
 import shutil
+import subprocess
 from pathlib import Path
 from code_exec_parser import extract_plan, parse_operations
 from code_exec_types import PROTECTED_FILE_EXACT, PROTECTED_NAMES, PROTECTED_SUFFIXES, ROOT, OpError
@@ -741,34 +742,47 @@ def _build_skeleton(file_path: Path, max_lines: int, rel_name: str) -> str:
 SKILL_MENTION = "@code-exec"
 
 
-def ensure_gitignore_entry(root: Path, entry: str) -> bool:
-    """Ensures an entry (e.g. 'context/' or 'PROJECT_CONTEXT.md') is present in the project's .gitignore."""
-    gitignore_path = root / ".gitignore"
+def _git(root: Path, *args: str) -> subprocess.CompletedProcess[str]:
+    return subprocess.run(
+        ["git", *args], cwd=root, capture_output=True, encoding="utf-8", errors="replace", timeout=10
+    )
+
+
+def ensure_git_exclude_entry(root: Path, entry: str) -> bool:
+    """
+    Ensures git ignores an entry (e.g. 'context/' or 'PROJECT_CONTEXT.md') by listing it
+    in the clone-local .git/info/exclude, so the project's .gitignore is never touched.
+    """
     clean_entry = entry.strip()
     is_file = clean_entry.endswith(".md") or (root / clean_entry).is_file()
     clean_formatted = clean_entry.rstrip("/") if is_file else (clean_entry.rstrip("/") + "/")
-    entry_variants = {clean_entry, clean_formatted, "/" + clean_entry, "/" + clean_formatted}
 
-    if gitignore_path.is_file():
-        try:
-            content = gitignore_path.read_text(encoding="utf-8", errors="replace")
-            for line in content.splitlines():
-                if line.strip() in entry_variants:
-                    return False  # Already present
-            # Append entry cleanly
-            delimiter = "" if content.endswith("\n") or not content else "\n"
-            gitignore_path.write_text(f"{content}{delimiter}{clean_formatted}\n", encoding="utf-8")
-            return True
-        except OSError:
+    # Outside a repository there is nothing to exclude, so do not spawn git at all
+    if not any((folder / ".git").exists() for folder in (root, *root.parents)):
+        return False
+
+    try:
+        # Already covered by any ignore rule (.gitignore, exclude or global)
+        if _git(root, "check-ignore", "-q", clean_formatted).returncode == 0:
             return False
-    elif (root / ".git").exists():
-        # Git repository exists but no .gitignore yet: create one
-        try:
-            gitignore_path.write_text(f"{clean_formatted}\n", encoding="utf-8")
-            return True
-        except OSError:
+        repo = _git(root, "rev-parse", "--git-path", "info/exclude", "--show-prefix")
+        if repo.returncode != 0:
+            return False  # Not a git repository
+        git_path, prefix = (repo.stdout.split("\n") + [""])[:2]
+        # A pattern containing a slash is anchored to the repository top level
+        if "/" in clean_formatted.rstrip("/"):
+            clean_formatted = prefix + clean_formatted.lstrip("/")
+
+        exclude_path = root / git_path
+        content = exclude_path.read_text(encoding="utf-8", errors="replace") if exclude_path.is_file() else ""
+        if clean_formatted in (line.strip() for line in content.splitlines()):
             return False
-    return False
+        delimiter = "" if content.endswith("\n") or not content else "\n"
+        exclude_path.parent.mkdir(parents=True, exist_ok=True)
+        exclude_path.write_text(f"{content}{delimiter}{clean_formatted}\n", encoding="utf-8")
+        return True
+    except (OSError, subprocess.SubprocessError):
+        return False
 
 
 def create_plan_folder(
@@ -789,8 +803,8 @@ def create_plan_folder(
     target_dir = root / output_dirname
 
     # Automatically ensure both .code_exec/ and the context folder are ignored in git
-    ensure_gitignore_entry(root, ".code_exec")
-    ensure_gitignore_entry(root, output_dirname)
+    ensure_git_exclude_entry(root, ".code_exec")
+    ensure_git_exclude_entry(root, output_dirname)
 
     patterns, used_ignore = load_ignore_patterns(root, ignore_filename)
 
@@ -936,8 +950,8 @@ def create_plan_bundle(
         root = Path.cwd().resolve()
     target_path = root / output_file
 
-    ensure_gitignore_entry(root, ".code_exec")
-    ensure_gitignore_entry(root, output_file)
+    ensure_git_exclude_entry(root, ".code_exec")
+    ensure_git_exclude_entry(root, output_file)
 
     patterns, used_ignore = load_ignore_patterns(root, ignore_filename)
 

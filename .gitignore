@@ -5,6 +5,3 @@ __pycache__/
 *.egg-info/
 build/
 dist/
-.code_exec/
-context/
-PROJECT_CONTEXT.md
