@@ -36,20 +36,22 @@ class PromptMixin:
     MENU_ACTIONS = (
         ("1", "Copy project", "paste into your AI chat"),
         ("2", "Copy instructions", "paste into your AI chat"),
-        ("4", "Preview only", "no files changed"),
-        ("5", "Undo", "revert the last plan"),
-        ("6", "Watch clipboard", "apply plans as you copy"),
-        ("7", "Commit message", "copy a diff prompt"),
+        ("4", "Undo", "revert the last plan"),
+        ("5", "Watch clipboard", "apply plans as you copy"),
+    )
+    MENU_FOOTER = (
+        ("+", "More…", "mode, theme, update, docs"),
+        ("h", "Help", "all commands and options"),
+        ("q", "Exit", ""),
     )
     MENU_MORE = (
         ("m", "Mode", "change when you are asked"),
         ("t", "Theme", "next colour theme"),
         ("u", "Update", "install the latest version"),
         ("d", "Docs", "open the online guide"),
-        ("h", "Help", "all commands and options"),
-        ("q", "Exit", ""),
+        ("b", "Back", "return to main menu"),
     )
-    _MENU_CODES = {"1": "b", "2": "3", "3": "1", "4": "2", "5": "6", "6": "w", "7": "7", "h": "4"}
+    _MENU_CODES = {"1": "b", "2": "3", "3": "1", "4": "6", "5": "w", "h": "4"}
 
     def clipboard_status(self) -> tuple[str, int]:
         """("ready", operations) | ("empty", 0) | ("unknown", 0). Read only."""
@@ -87,12 +89,12 @@ class PromptMixin:
             return [self._menu_row(k, l, d, k == current, primary) for k, l, d in items]
 
         return (
-            [f"  {status}", self._divider()]
+            [f"  {status}"]
             + rows(self.MENU_PRIMARY, primary=True)
             + [self._divider()]
             + rows(self.MENU_ACTIONS)
-            + [self._divider("More")]
-            + rows(self.MENU_MORE)
+            + [self._divider()]
+            + rows(self.MENU_FOOTER)
         )
 
     def _panel_lines(self, title: str, lines: list[str]) -> list[str]:
@@ -123,10 +125,28 @@ class PromptMixin:
         with keys.key_reader() as read:
             return keys.select_value(values, default, render, read, write, shortcuts, cancel)
 
+    def _more_menu(self) -> str:
+        """Expandable secondary menu (mode, theme, update, docs)."""
+        values = [key for key, _, _ in self.MENU_MORE]
+        title = self._title("More", "brand")
+        hints = self.glyphs("  " + self.key_hints([("↑↓", "move"), ("enter", "select"), ("esc", "back")]))
+
+        def render(current: str) -> list[str]:
+            rows = [self._menu_row(k, l, d, k == current) for k, l, d in self.MENU_MORE]
+            return self._panel_lines(title, rows) + [_fit(hints, self._width())]
+
+        shortcuts = {key: key for key in values}
+        choice = self._select(values, "m", render, shortcuts, cancel="b")
+        if choice is None:
+            rows = [self._menu_row(k, l, d, False) for k, l, d in self.MENU_MORE]
+            self.render_panel(title=title, lines=rows)
+            choice = self.prompt_choice("Choose an option [m/t/u/d/b]", default="b").lower()
+        return choice
+
     def interactive_menu(self, root: Path) -> str:
         self.header(root)
         clipboard = self.clipboard_status()
-        items = self.MENU_PRIMARY + self.MENU_ACTIONS + self.MENU_MORE
+        items = self.MENU_PRIMARY + self.MENU_ACTIONS + self.MENU_FOOTER
         values = [key for key, _, _ in items]
         title = self._title("Actions", "brand")
         hints = self.glyphs("  " + self.key_hints([("↑↓", "move"), ("enter", "select"), (":", "type a command"), ("esc", "exit")]))
@@ -135,18 +155,25 @@ class PromptMixin:
             return self._panel_lines(title, self.menu_lines(current, clipboard)) + [_fit(hints, self._width())]
 
         shortcuts = {key: key for key in values}
-        # Textual shortcuts that are a single letter keep working as one key press.
-        shortcuts.update({key: key for key in ("w", "b", "c")})
+        # Direct single-letter shortcuts keep working without expanding More.
+        shortcuts.update({key: key for key in ("m", "t", "u", "d", "w", "b", "c")})
         shortcuts[":"] = ":"
         try:
             default = "3" if clipboard[0] == "ready" else "1"
-            choice = self._select(values, default, render, shortcuts, cancel="q")
-            if choice is None:
-                self.render_panel(title=title, lines=self.menu_lines(clipboard=clipboard))
-                print()
-                choice = self.prompt_choice("Choose an option [1-7/m/h/q]", default="q").lower()
-            elif choice == ":":
-                choice = self.prompt_choice("Command:", default="q").lower()
+            while True:
+                choice = self._select(values, default, render, shortcuts, cancel="q")
+                if choice is None:
+                    self.render_panel(title=title, lines=self.menu_lines(clipboard=clipboard))
+                    choice = self.prompt_choice("Choose an option [1-5/+/h/q]", default="q").lower()
+                elif choice == ":":
+                    choice = self.prompt_choice("Command:", default="q").lower()
+                if choice == "+":
+                    sub = self._more_menu()
+                    if sub in {"b", "back"}:
+                        default = "+"
+                        continue
+                    choice = sub
+                break
         except (EOFError, KeyboardInterrupt):
             print()
             return "q"

@@ -119,7 +119,7 @@ class TestResilienceAndSecurity(unittest.TestCase):
             Operation("EDIT", (f"{self.scratch_rel}/rollback_target.txt",), "nonexistent pattern\n", "fail\n"),
         ]
 
-        exit_code = apply_plan(ops, timeout=60, no_commit=True, auto_commit=True)
+        exit_code = apply_plan(ops, timeout=60, no_commit=True)
         self.assertEqual(exit_code, 1)
         # Verify rollback restored modified file and removed created file
         self.assertEqual(target.read_text(encoding="utf-8"), "initial content\n")

@@ -50,8 +50,7 @@ CORE_MODULES = [
     "code_exec_policy.py",
     "code_exec_settings.py",
     "code_exec_ui_keys.py",
-    "code_exec_instructions.md",
-    "code_exec_instructions_short.md",
+    "skills/code-exec/SKILL.md",
     "pyproject.toml",
 ]
 

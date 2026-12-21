@@ -114,7 +114,7 @@ def _save_recovery(fs: RealFS, *, recovery_required: bool = False) -> tuple[bool
     return True, f"Recovery manifest saved at {fs.backup_dir / 'manifest.json'}. Use code-exec undo to restore journaled file changes."
 
 
-def apply_plan(operations: list[Operation], timeout: int, no_commit: bool = False, auto_commit: bool = False, dry_run: bool = False, match_cache: dict | None = None, verify_cmd: str | None = None,
+def apply_plan(operations: list[Operation], timeout: int, no_commit: bool = False, ask_commit: bool = True, dry_run: bool = False, match_cache: dict | None = None, verify_cmd: str | None = None,
                mode: str = "ask", approved: frozenset = frozenset(), remembered: frozenset = frozenset()) -> int:
     AUDIT_FUZZY_RESOLUTIONS.clear()
     fetch_ops = [op for op in operations if op.command == "FETCH"]
@@ -290,8 +290,10 @@ def apply_plan(operations: list[Operation], timeout: int, no_commit: bool = Fals
     except Exception:
         pass
     if commit_msg and not no_commit:
-        should_commit = auto_commit or (not exec_ops) or ui.prompt_commit(commit_msg)
-        if should_commit:
+        # Committing is never automatic: unattended runs (--yes) leave it to you.
+        if not ask_commit:
+            ui.note(f"Not committed. Suggested message: {commit_msg}", "info")
+        elif ui.prompt_commit(commit_msg):
             unique_paths = list(dict.fromkeys(modified_paths))
             success, out = perform_git_commit(commit_msg, unique_paths)
             if success:

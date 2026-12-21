@@ -26,13 +26,11 @@ class MessageMixin:
         c = self.palette
         lines = [
             self._line("The following edits were applied using fuzzy matching:", c.WHITE),
-            self._line(""),
         ]
         for target, line_range, sim in audit_entries:
             pct = int(sim * 100)
             rng_str = f"lines {line_range[0] + 1}-{line_range[1] + 1}" if line_range else "span"
             lines.append(self._line(f"  • {c.paint(target, c.WHITE, bold=True)}: {rng_str} ({c.paint(f'{pct}% similarity', c.AMBER)})"))
-        lines.append(self._line(""))
         lines.append(self._tip("Verify these modified regions with 'git diff' to ensure intent was preserved."))
         self._card("Fuzzy match audit", "warn", lines)
 
@@ -95,6 +93,17 @@ class MessageMixin:
         answer = self.prompt_choice("Commit these changes to git? [y/N]", default="n").lower()
         return answer in {"y", "yes"}
 
+    def confirm_undo(self, backup: str, paths: list[str]) -> bool:
+        c = self.palette
+        lines = [self._kv("Backup", c.paint(backup, c.WHITE, bold=True))]
+        lines.extend(self._line(sanitize(path).replace("\n", " "), c.WHITE) for path in paths[:15])
+        if len(paths) > 15:
+            lines.append(self._line(f"… and {len(paths) - 15} more", c.SLATE))
+        lines.append(self._line("Changes made to these files since then will be lost.", c.SLATE))
+        self._card("Undo", "warn", lines)
+        answer = self.prompt_choice("Undo these changes? [y/N]", default="n").lower()
+        return answer in {"y", "yes"}
+
     def commit_success(self, commit_output: str, commit_msg: str) -> None:
         c = self.palette
         lines = [self._kv("Message", c.paint(commit_msg, c.WHITE, bold=True))]
@@ -131,11 +140,9 @@ class MessageMixin:
             self._kv("Ignore file", c.paint(ignore_file, c.WHITE)),
         ]
         if copied_to_clipboard and file_path:
-            lines.append("")
             lines.append(self._tip("Bundle file attached to clipboard! Paste (Cmd+V/Ctrl+V) directly into AI chat (Gemini/Claude)."))
             lines.append(self._kv("File", c.paint(str(file_path), c.CYAN, bold=True)))
         elif copied_to_clipboard:
-            lines.append("")
             lines.append(self._tip("Bundle content copied to clipboard! Paste (Cmd+V/Ctrl+V) directly into AI chat."))
         elif file_path:
             lines.append(self._tip("Context is large! File created: paste (Cmd+V/Ctrl+V) or upload to chat."))
@@ -405,6 +412,6 @@ class MessageMixin:
             lines = [self._line(f"Rolled back {count} change(s); directory restored.", c.WHITE)]
             title, kind = "Rollback complete", "ok"
         if ran_commands:
-            lines += ["", self._divider("Commands run before rollback")]
+            lines += [self._divider("Commands run before rollback")]
             lines += [self._line(f"❯ {cmd}", c.SLATE) for cmd in ran_commands]
         self._card(title, kind, lines, file=sys.stderr)

@@ -50,7 +50,6 @@ FLAGS = [
     ("", "--full", "Force uncompressed full files in bundle export"),
     ("", "--with-tests", "Outline test files in the bundle"),
     ("", "--compact", "Export compact skeleton outline for context"),
-    ("", "--short", "With -p: copy compact prompt for smaller/local models"),
     ("", "--with-tree", "With -p: append current file tree to instructions"),
     ("", "--verify", "Run verification command after applying (e.g. pytest)"),
     ("", "--timeout", "Seconds allowed per RUN command"),
@@ -103,7 +102,6 @@ _code_exec() {{
         '--timeout[Seconds allowed per RUN command]:seconds:' \\
         '--with-tree[Append current file tree to copied instructions]' \\
         '(-v --verbose)'{{-v,--verbose}}'[Show matching tier diagnostics]' \\
-        '--short[Copy compact instructions for local models]' \\
         '(-V --version)'{{-V,--version}}'[Show version number]' \\
         '(-C --project-dir)'{{-C,--project-dir}}'[Run in specified directory]:directory:_files -/' \\
         '--full[Export full file contents in bundle instead of compact skeletons]' \\

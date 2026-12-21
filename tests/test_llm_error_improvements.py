@@ -602,11 +602,11 @@ from code_exec import main
 # 8. Instructions file anti-hallucination content
 # ============================================================
 class TestInstructionsAntiHallucination(unittest.TestCase):
-    """The rewritten instructions.md must contain the new guardrail sections."""
+    """SKILL.md must contain the new guardrail sections."""
 
     def setUp(self):
         self.instructions = (
-            Path(__file__).resolve().parent.parent / "code_exec_instructions.md"
+            Path(__file__).resolve().parent.parent / "skills/code-exec/SKILL.md"
         ).read_text(encoding="utf-8")
 
     def test_has_anti_hallucination_section(self):
@@ -642,14 +642,6 @@ class TestInstructionsAntiHallucination(unittest.TestCase):
     def test_has_syntax_bracket_balance_guidance(self):
         self.assertIn("FUZZY_SYNTAX_ERROR", self.instructions)
         self.assertIn("bracket", self.instructions.lower())
-
-    def test_short_instructions_contain_sizing_and_bracket_balance(self):
-        short = (
-            Path(__file__).resolve().parent.parent / "code_exec_instructions_short.md"
-        ).read_text(encoding="utf-8")
-        self.assertIn("Keep SEARCH small", short)
-        self.assertIn("FUZZY_SYNTAX_ERROR", short)
-
 
 
 # ============================================================

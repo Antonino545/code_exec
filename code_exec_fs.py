@@ -609,14 +609,34 @@ def _restore_entry(kind: str, path: Path, slot=None) -> None:
         raise OpError(f"Unknown backup operation: {kind}")
 
 
+def _saved_backups() -> list[Path]:
+    """Backups that can be undone, oldest first."""
+    if not BACKUP_ROOT.exists():
+        return []
+    return sorted(
+        (d for d in BACKUP_ROOT.iterdir() if d.is_dir() and (d / "manifest.json").exists()),
+        key=lambda d: d.name,
+    )
+
+
+def peek_undo() -> tuple[str, list[str]] | None:
+    """(backup name, paths) that the next undo would touch, or None if it cannot tell."""
+    backups = _saved_backups()
+    if not backups:
+        return None
+    try:
+        data = json.loads((backups[-1] / "manifest.json").read_text(encoding="utf-8"))
+        paths = [str(item["path"]) for item in data["journal"] if not item.get("done")]
+    except (OSError, ValueError, KeyError, TypeError, AttributeError):
+        return None  # undo_last_run reports what is wrong with it
+    return backups[-1].name, list(dict.fromkeys(paths))
+
+
 def undo_last_run() -> tuple[bool, str]:
     """Revert the newest saved plan, safely resuming a partial undo."""
     if not BACKUP_ROOT.exists():
         return False, "No backups found (.code_exec/backups does not exist)."
-    backups = sorted(
-        [d for d in BACKUP_ROOT.iterdir() if d.is_dir() and (d / "manifest.json").exists()],
-        key=lambda d: d.name,
-    )
+    backups = _saved_backups()
     if not backups:
         return False, "No previous backup found to undo."
 

@@ -198,7 +198,7 @@ class SafeExecutionTests(unittest.TestCase):
                 operations = self.create_then_run() if run_failure else [Operation("CREATE", ("created.txt",), "content")]
                 operations.append(Operation("COMMIT", ("test: recovery",)))
                 with patch.object(filesystem.RealFS, "save_backup_manifest", side_effect=OSError("disk full")), patch("subprocess.run", return_value=MagicMock(returncode=1, stdout="failure")), patch.object(execution, "perform_git_commit") as commit:
-                    self.assertEqual(execution.apply_plan(operations, 5, auto_commit=True), 1)
+                    self.assertEqual(execution.apply_plan(operations, 5), 1)
                     commit.assert_not_called()
                 self.assertTrue((self.root / "created.txt").exists())
                 self.assertIn("RECOVERY_SAVE_FAILED", self.prompt())
@@ -215,7 +215,7 @@ class SafeExecutionTests(unittest.TestCase):
                         run.side_effect = outcome
                     else:
                         run.return_value = outcome
-                    self.assertNotEqual(execution.apply_plan(operations, 5, auto_commit=True, verify_cmd="pytest"), 0)
+                    self.assertNotEqual(execution.apply_plan(operations, 5, verify_cmd="pytest"), 0)
                     commit.assert_not_called()
                 self.assertIn("Changes retained", self.prompt())
                 self.assertTrue(filesystem.undo_last_run()[0])

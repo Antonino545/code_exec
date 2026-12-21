@@ -260,7 +260,6 @@ class TerminalUI(PromptMixin, MessageMixin, PanelMixin):
             lines.append(self._line(f"▲ {deferred_count} op(s) after {deferred_reason} verified at runtime", c.AMBER))
 
         self.render_panel(title=self._title(f"Plan · {count_label} · {self.mode} mode", "brand"), lines=lines)
-        print()
 
     # ------------------------------------------------------------------ #
     # Guide / banner / header / menu
@@ -291,7 +290,7 @@ class TerminalUI(PromptMixin, MessageMixin, PanelMixin):
         row("code-exec update", "Install the latest version", c.WHITE)
 
         lines.append(self._divider("Options"))
-        row("-p, --prompt", "Copy the AI instructions (--short: compact)", c.CYAN)
+        row("-p, --prompt", "Copy the AI instructions", c.CYAN)
         row("-c, --commit-prompt", "Copy a diff prompt for a commit message", c.CYAN)
         row("--diff", "Show changes before applying", c.CYAN)
         row("--dry-run", "Preview without changing files", c.CYAN)
@@ -304,9 +303,7 @@ class TerminalUI(PromptMixin, MessageMixin, PanelMixin):
 
     def banner(self) -> None:
         c = self.palette
-        print()
         print(self.glyphs(f"  {c.paint('◆', c.CORAL)} {c.paint('code-exec', c.WHITE, bold=True)} {c.paint(self.VERSION, c.SLATE)}"))
-        print()
 
     def mode_badge(self) -> str:
         c = self.palette
@@ -343,26 +340,27 @@ class TerminalUI(PromptMixin, MessageMixin, PanelMixin):
 
     def header(self, root: Path) -> None:
         c = self.palette
-        self.banner()
         path = str(root)
         home = str(Path.home())
         if path == home or path.startswith(home + os.sep):
             path = "~" + path[len(home):]
-        room = max(8, self._inner() - 15)
+        git = self._git_state(root)
+        branch_part = ""
+        if git:
+            branch, dirty = git
+            state = c.paint(f"{dirty} modified", c.AMBER) if dirty else c.paint("clean", c.GREEN)
+            branch_part = f"  {c.paint(branch, c.CYAN, bold=True)} · {state}"
+        room = max(8, self._inner() - 15 - _vlen(branch_part))
         if _vlen(path) > room:  # keep the end: it names the project
             while _vlen(path) > room - 1:
                 path = path[1:]
             path = "…" + path
 
-        lines = [self._kv("Project", c.paint(path, c.WHITE, bold=True))]
-        git = self._git_state(root)
-        if git:
-            branch, dirty = git
-            state = c.paint(f"{dirty} modified", c.AMBER) if dirty else c.paint("clean", c.GREEN)
-            lines.append(self._kv("Branch", f"{c.paint(branch, c.CYAN, bold=True)}  {state}"))
-        lines.append(self._kv("Mode", self.mode_badge()))
-        self.render_panel(title=self._title("Project", "brand"), lines=lines)
-        print()
+        lines = [
+            self._kv("Project", f"{c.paint(path, c.WHITE, bold=True)}{branch_part}"),
+            self._kv("Mode", self.mode_badge()),
+        ]
+        self.render_panel(title=self._title(f"code-exec {self.VERSION}", "brand"), lines=lines)
 
     # ------------------------------------------------------------------ #
     # Apply flow
@@ -561,9 +559,7 @@ class TerminalUI(PromptMixin, MessageMixin, PanelMixin):
             return out
 
         lines: list[str] = []
-        for idx, root in enumerate(self._sorted_nodes(root_nodes)):
-            if idx > 0:
-                lines.append("")
+        for root in self._sorted_nodes(root_nodes):
             lines.append(f"  {self._node_label(root)}")
             if root.is_dir and root.children:
                 lines.extend(render_children(root.children, prefix="  "))
@@ -574,8 +570,7 @@ class TerminalUI(PromptMixin, MessageMixin, PanelMixin):
         lines = self.build_tree_lines(operations)
         if not lines:
             return
-        self.render_panel(title=self._title("Directory structure", "info"), lines=[""] + lines + [""])
-        print()
+        self.render_panel(title=self._title("Directory structure", "info"), lines=lines)
 
     def running(self, label: str = "Running", delay: float = 0.3):
         """Spinner with progress and elapsed seconds while a slow command runs."""
@@ -619,12 +614,18 @@ class TerminalUI(PromptMixin, MessageMixin, PanelMixin):
             out.append(f"{c.paint(f'{left:>4} {right:>4} │ ', c.SLATE)}{self._diff_line(line)}")
         return out
 
+    MAX_DIFF_ROWS = 40
+
     def show_diff(self, diff_text: str) -> None:
         c = self.palette
         if not diff_text.strip():
-            print(c.paint("\n  No diff detected for planned operations.\n", c.SLATE))
+            print(c.paint("  No diff detected for planned operations.", c.SLATE))
             return
-        self._card("Proposed diff", "info", self.diff_lines(diff_text), wide=True)
+        lines = self.diff_lines(diff_text)
+        if len(lines) > self.MAX_DIFF_ROWS:
+            hidden = len(lines) - self.MAX_DIFF_ROWS
+            lines = lines[:self.MAX_DIFF_ROWS] + [self._line(f"… {hidden} more lines hidden (run 'git diff' for full output)", c.SLATE)]
+        self._card("Proposed diff", "info", lines, wide=True)
 
     def cancelled(self) -> None:
         print()
@@ -638,8 +639,7 @@ class TerminalUI(PromptMixin, MessageMixin, PanelMixin):
         lines = [self._line("All operations applied cleanly.", c.WHITE, bold=True)]
         if steps:
             lines.append(self._kv("Completed", c.paint(f"{steps} in {self.elapsed()}", c.SLATE)))
-        lines.append(self._kv("Review", c.paint("git diff", c.CYAN)))
-        lines.append(self._kv("Revert", c.paint("code-exec undo", c.CYAN)))
+        lines.append(self._kv("Next", f"{c.paint('git diff', c.CYAN)} {c.paint('·', c.SLATE)} {c.paint('code-exec undo', c.CYAN)}"))
         self._card("Success", "ok", lines)
         self._reset_progress()
 

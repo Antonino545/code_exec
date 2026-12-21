@@ -197,4 +197,3 @@ The error is copied to the user's clipboard. Trust its line number, message and 
 ## CLI helpers
 - `code-exec -c`: builds a commit prompt from `git diff`.
 - `code-exec check`: validates plan syntax without touching files.
-- `code-exec -p --short`: copies the compact instructions for small models.

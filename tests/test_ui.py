@@ -187,7 +187,7 @@ class PromptTests(unittest.TestCase):
             return capture(self.ui.interactive_menu, Path(tempfile.gettempdir()))[0]
 
     def test_menu_shortcuts_are_unchanged(self):
-        expected = {"1": "b", "2": "3", "3": "1", "4": "2", "5": "6", "6": "w", "7": "7",
+        expected = {"1": "b", "2": "3", "3": "1", "4": "6", "5": "w",
                     "h": "4", "m": "m", "undo": "undo", "": "q"}
         for typed, code in expected.items():
             with self.subTest(typed=typed):
