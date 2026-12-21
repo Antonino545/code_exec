@@ -22,12 +22,7 @@ lines wrapped in `<<<` / `>>>`.
 from __future__ import annotations
 
 import argparse
-import difflib
 import os
-import re
-import shutil
-import signal
-import subprocess
 import sys
 from pathlib import Path
 
@@ -44,90 +39,27 @@ from code_exec_settings import (
     take_default_notice,
 )
 
-# Re-export types, constants, and errors for backward compatibility
-from code_exec_types import (
-    ALLOWED_RUN_COMMAND_PREFIXES,
-    COMMANDS,
-    DEFAULT_RUN_TIMEOUT,
-    FORBIDDEN_RUN_SUBSTRINGS,
-    INTERACTIVE_ONLY_PREFIXES,
-    PROTECTED_FILE_EXACT,
-    PROTECTED_NAMES,
-    PROTECTED_SUFFIXES,
-    SHELL_CHAINING_OPERATORS,
-    CommandFailed,
-    FuzzyCandidate,
-    MatchResult,
-    OpError,
-    Operation,
-    ROOT,
-    Unverifiable,
-    clean_path,
-)
+from code_exec_types import DEFAULT_RUN_TIMEOUT, OpError, Operation, ROOT, clean_path
 
-# Re-export sandbox and validation
-from code_exec_sandbox import (
-    build_sandboxed_command,
-    validate_run_command,
-)
-
-# Re-export matching engine
-from code_exec_matcher import (
-    CONFIDENT_THRESHOLD,
-    RESOLVER_THRESHOLD,
-    _adjust_indentation,
-    _find_closest_match,
-    _find_high_similarity_candidates,
-    _find_high_similarity_match,
-    _get_leading_indent,
-    _match_line_spans,
-    _normalize_jsx_line,
-    _semantic_similarity,
-    _strip_symbols_and_emojis,
-    apply_unified_patch,
-    find_all,
-    find_unique,
-    parse_unified_diff,
-)
-
-# Re-export parser and clipboard
-from code_exec_parser import (
-    expect_keyword,
+# Some names below are re-exported: tests and code_exec_host resolve them here.
+from code_exec_parser import (  # noqa: F401 (re-export)
     extract_plan,
     get_clipboard,
     parse_operations,
-    read_block,
     set_clipboard,
     set_clipboard_file,
 )
-
-# Re-export filesystems and path/text helpers
-from code_exec_fs import (
-    BACKUP_ROOT,
-    NEW_FILE_MODE,
-    RealFS,
-    VirtualFS,
-    _remove,
-    atomic_write,
-    newline_style,
-    read_text,
-    rel,
-    safe_path,
-    undo_last_run,
-    with_newlines,
-)
+from code_exec_fs import undo_last_run
 import code_exec_execution as _execution
 
 # Plan workflow lives in a separate module; these names remain imported here
 # for backwards compatibility with callers that imported helpers from
 # ``code_exec``.
-from code_exec_execution import (
+from code_exec_execution import (  # noqa: F401 (re-export)
     AUDIT_FUZZY_RESOLUTIONS,
     apply_plan,
-    check_paths,
     copy_error_to_clipboard,
     copy_verification_error_to_clipboard,
-    describe_operation,
     detect_verification_command,
     execute,
     fail,
@@ -142,10 +74,7 @@ from code_exec_execution import (
     validate_fuzzy_replacement_safety,
     _extract_candidate_diff,
     _extract_operation_context,
-    _find_symbol_range,
     _get_error_guidance,
-    _lines,
-    _raise_interrupt,
     _error_history,
 )
 

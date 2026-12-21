@@ -1,6 +1,5 @@
 from __future__ import annotations
 
-import os
 from dataclasses import dataclass, field
 from pathlib import Path
 
@@ -45,15 +44,6 @@ ALLOWED_RUN_COMMAND_PREFIXES = (
     "mypy",
     "git status",
     "git diff",
-)
-
-# Commands that are permitted ONLY with explicit interactive terminal approval
-INTERACTIVE_ONLY_PREFIXES = (
-    "python ",
-    "python3 ",
-    "node ",
-    "bash ",
-    "sh ",
 )
 
 # High-risk patterns forbidden in RUN commands even if prefix matches

@@ -1,11 +1,6 @@
 from __future__ import annotations
 
-import difflib
-import io
 import re
-import tokenize
-from dataclasses import dataclass
-from pathlib import Path
 
 from typing import Callable
 
@@ -13,7 +8,7 @@ from code_exec_types import FuzzyCandidate, MatchResult, OpError
 from code_exec_ui import ui
 
 # Moved to smaller modules; re-exported so existing imports keep working.
-from code_exec_similarity import (  # noqa: F401
+from code_exec_similarity import (  # noqa: F401 (re-export)
     MAX_SEARCH_CHARS,
     MAX_SEARCH_LINES,
     _find_closest_match,
@@ -23,17 +18,11 @@ from code_exec_similarity import (  # noqa: F401
     _match_js_tokens,
     _match_line_spans,
     _match_python_tokens,
-    _normalize_code_line_for_fuzzy,
     _normalize_jsx_line,
     _semantic_similarity,
     _strip_symbols_and_emojis,
-    _tokenize_python_line,
 )
-from code_exec_patch import (  # noqa: F401
-    Hunk,
-    apply_unified_patch,
-    parse_unified_diff,
-)
+from code_exec_patch import apply_unified_patch, parse_unified_diff  # noqa: F401 (re-export)
 
 # Set to True via --verbose to trace which matching tier was used for each SEARCH block.
 VERBOSE: bool = False
@@ -53,7 +42,6 @@ FUZZY_RESOLVER: Callable[[str, str, list[FuzzyCandidate]], MatchResult | None] |
 def _verbose_note(msg: str) -> None:
     if VERBOSE:
         ui.warn(f"[matcher] {msg}")
-
 
 
 # Blocks larger than this trigger boundary-anchor matching FIRST (head-N + tail-N lines),

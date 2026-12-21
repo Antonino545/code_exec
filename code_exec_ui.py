@@ -13,7 +13,6 @@ from __future__ import annotations
 
 import os
 import re
-import shutil
 import subprocess
 import sys
 import time
@@ -22,17 +21,9 @@ from contextlib import contextmanager
 from pathlib import Path
 from typing import TYPE_CHECKING
 
-from code_exec_ui_base import (
-    _ANSI_STRIP_RE,
-    _DIV,
-    PanelMixin,
-    TerminalPalette,
-    _fit,
-    _vlen,
-    sanitize,
-)
-from code_exec_ui_messages import MessageMixin
-from code_exec_ui_notify import play_system_sound, send_notification  # noqa: F401
+from code_exec_ui_base import PanelMixin, _fit, _vlen, sanitize
+from code_exec_ui_messages import MessageMixin, plural
+from code_exec_ui_notify import send_notification  # noqa: F401 (re-export)
 from code_exec_ui_prompts import PromptMixin
 
 if TYPE_CHECKING:
@@ -168,14 +159,17 @@ class TerminalUI(PromptMixin, MessageMixin, PanelMixin):
         elif cmd == "RUN":
             target = " ".join(args)
 
-        stat: list[str] = []
-        if add:
-            stat.append(c.paint(f"+{add}", c.GREEN))
-        if rem:
-            stat.append(c.paint(f"−{rem}", c.RED))
+        stat = self._diff_stat(add, rem)
         if cmd == "REPLACE_ALL":
             stat.append(c.paint("all", c.SLATE))
         return target, " ".join(stat), add, rem
+
+    def _diff_stat(self, add: int, rem: int) -> list[str]:
+        c = self.palette
+        parts = [c.paint(f"+{add}", c.GREEN)] if add else []
+        if rem:
+            parts.append(c.paint(f"−{rem}", c.RED))
+        return parts
 
     def describe_op(self, op: Operation) -> str:
         target, stat, _, _ = self._op_parts(op)
@@ -214,12 +208,6 @@ class TerminalUI(PromptMixin, MessageMixin, PanelMixin):
             path = sanitize(op.args[1] if moved else op.args[0])
             groups.setdefault(path, []).append((idx, op, target, stat, add, rem))
 
-        def stats(add: int, rem: int) -> str:
-            parts = [c.paint(f"+{add}", c.GREEN)] if add else []
-            if rem:
-                parts.append(c.paint(f"−{rem}", c.RED))
-            return " ".join(parts)
-
         def row(idx: int, op, text: str, stat: str, indent: str = "") -> str:
             number = c.paint(f"{idx:>{nw}}", c.SLATE)
             head = f" {indent}{number} {self._badge(op.command)} "
@@ -236,12 +224,12 @@ class TerminalUI(PromptMixin, MessageMixin, PanelMixin):
                 return [f"{pad}{c.paint('✓ no approval needed', c.GREEN)}"]
             return []
 
-        noun = "operation" if total == 1 else "operations"
-        summary = [c.paint(f"{total} {noun}", c.WHITE, bold=True)]
+        count_label = plural(total, "operation")
+        summary = [c.paint(count_label, c.WHITE, bold=True)]
         if groups:
-            summary.append(c.paint(f"{len(groups)} file{'s' if len(groups) != 1 else ''}", c.WHITE))
+            summary.append(c.paint(plural(len(groups), "file"), c.WHITE))
         if total_add or total_rem:
-            summary.append(stats(total_add, total_rem))
+            summary.append(" ".join(self._diff_stat(total_add, total_rem)))
         lines = [self._line(c.paint(" · ", c.SLATE).join(summary))]
 
         if groups:
@@ -253,7 +241,8 @@ class TerminalUI(PromptMixin, MessageMixin, PanelMixin):
                 lines += verdict(op)
                 continue
             count = c.paint(f"{len(entries)} changes", c.SLATE)
-            totals = stats(sum(e[4] for e in entries), sum(e[5] for e in entries))
+            added, removed = sum(e[4] for e in entries), sum(e[5] for e in entries)
+            totals = " ".join(self._diff_stat(added, removed))
             lines.append(self._line(f"{c.paint(path, c.WHITE, bold=True)}  {count}  {totals}".rstrip()))
             for idx, op, target, stat, _, _ in entries:
                 detail = target[len(path):].strip() if target.startswith(path) else target
@@ -270,7 +259,7 @@ class TerminalUI(PromptMixin, MessageMixin, PanelMixin):
             lines.append(self._divider("Deferred"))
             lines.append(self._line(f"▲ {deferred_count} op(s) after {deferred_reason} verified at runtime", c.AMBER))
 
-        self.render_panel(title=self._title(f"Plan · {total} {noun} · {self.mode} mode", "brand"), lines=lines)
+        self.render_panel(title=self._title(f"Plan · {count_label} · {self.mode} mode", "brand"), lines=lines)
         print()
 
     # ------------------------------------------------------------------ #
@@ -375,9 +364,6 @@ class TerminalUI(PromptMixin, MessageMixin, PanelMixin):
         self.render_panel(title=self._title("Project", "brand"), lines=lines)
         print()
 
-    def project_root(self, root: Path) -> None:
-        self.header(root)
-
     # ------------------------------------------------------------------ #
     # Apply flow
     # ------------------------------------------------------------------ #
@@ -391,8 +377,8 @@ class TerminalUI(PromptMixin, MessageMixin, PanelMixin):
         self._total = total
         self._completed = set()
         self._started = time.monotonic()
-        noun = "step" if total == 1 else "steps"
-        print(self.panel_top(self._title(f"Executing · {total} {noun}", "run")))
+        title = self._title(f"Executing · {plural(total, 'step')}", "run")
+        print(self.panel_top(title))
 
     def _counter(self, idx: int, total: int) -> str:
         return self.palette.paint(f"{idx:>{len(str(total))}}/{total}", self.palette.SLATE)
@@ -465,6 +451,37 @@ class TerminalUI(PromptMixin, MessageMixin, PanelMixin):
             done.set()
             thread.join(timeout=1)
 
+    @staticmethod
+    def _sorted_nodes(nodes: dict[str, _TreeNode]) -> list[_TreeNode]:
+        """Directories first, then case-insensitive by name."""
+        return sorted(nodes.values(), key=lambda n: (0 if n.is_dir else 1, n.name.lower()))
+
+    def _node_label(self, node: _TreeNode) -> str:
+        """Coloured name plus its "(new, ...)" tags."""
+        c = self.palette
+        if node.is_dir:
+            name = c.paint(node.name + "/", c.RED if node.action == "delete" else c.CYAN, bold=True)
+        else:
+            name = c.paint(node.name, c.RED if node.action == "delete" else c.WHITE)
+
+        tags = []
+        if node.action in {"create", "mkdir"}:
+            tags.append(c.paint("new", c.GREEN))
+        elif node.action == "edit":
+            tags.append(c.paint("edit", c.AMBER))
+        if node.action == "delete":
+            tags.append(c.paint("deleted", c.RED))
+        elif node.action == "move":
+            tags.append(c.paint(node.extra or "moved", c.CYAN))
+        elif node.action == "copy":
+            tags.append(c.paint(node.extra or "copied", c.CYAN))
+        elif node.extra:
+            tags.append(c.paint(node.extra, c.GREEN if "+" in node.extra else c.SLATE))
+
+        if not tags:
+            return name
+        return f"{name} {c.paint('(', c.SLATE)}{', '.join(tags)}{c.paint(')', c.SLATE)}"
+
     def build_tree_lines(self, operations: list[Operation]) -> list[str]:
         root_nodes: dict[str, _TreeNode] = {}
 
@@ -532,77 +549,24 @@ class TerminalUI(PromptMixin, MessageMixin, PanelMixin):
 
         c = self.palette
 
-        def render_children(children: dict[str, _TreeNode], prefix: str = "") -> list[str]:
+        def render_children(children: dict[str, _TreeNode], prefix: str) -> list[str]:
             out = []
-            sorted_nodes = sorted(
-                children.values(),
-                key=lambda n: (0 if n.is_dir else 1, n.name.lower())
-            )
-            for idx, child in enumerate(sorted_nodes):
-                is_last = (idx == len(sorted_nodes) - 1)
+            nodes = self._sorted_nodes(children)
+            for idx, child in enumerate(nodes):
+                is_last = idx == len(nodes) - 1
                 branch = "└── " if is_last else "├── "
-                next_prefix = prefix + ("    " if is_last else "│   ")
-
-                branch_str = c.paint(prefix + branch, c.SLATE)
-                if child.is_dir:
-                    name_color = c.RED if child.action == "delete" else c.CYAN
-                    name_str = c.paint(child.name + "/", name_color, bold=True)
-                else:
-                    name_color = c.RED if child.action == "delete" else c.WHITE
-                    name_str = c.paint(child.name, name_color)
-
-                tags = []
-                if child.action in {"create", "mkdir"}:
-                    tags.append(c.paint("new", c.GREEN))
-                elif child.action == "edit":
-                    tags.append(c.paint("edit", c.AMBER))
-                if child.action == "delete":
-                    tags.append(c.paint("deleted", c.RED))
-                elif child.action == "move":
-                    tags.append(c.paint(child.extra or "moved", c.CYAN))
-                elif child.action == "copy":
-                    tags.append(c.paint(child.extra or "copied", c.CYAN))
-                elif child.extra:
-                    tags.append(c.paint(child.extra, c.GREEN if "+" in child.extra else c.SLATE))
-
-                tag_str = f" {c.paint('(', c.SLATE)}{', '.join(tags)}{c.paint(')', c.SLATE)}" if tags else ""
-                out.append(f"  {branch_str}{name_str}{tag_str}")
-
+                out.append(f"  {c.paint(prefix + branch, c.SLATE)}{self._node_label(child)}")
                 if child.children:
-                    out.extend(render_children(child.children, next_prefix))
+                    out.extend(render_children(child.children, prefix + ("    " if is_last else "│   ")))
             return out
 
         lines: list[str] = []
-        sorted_roots = sorted(
-            root_nodes.values(),
-            key=lambda n: (0 if n.is_dir else 1, n.name.lower())
-        )
-
-        for idx, root in enumerate(sorted_roots):
+        for idx, root in enumerate(self._sorted_nodes(root_nodes)):
             if idx > 0:
                 lines.append("")
-            tags = []
-            if root.action in {"create", "mkdir"}:
-                tags.append(c.paint("new", c.GREEN))
-            elif root.action == "edit":
-                tags.append(c.paint("edit", c.AMBER))
-            if root.action == "delete":
-                tags.append(c.paint("deleted", c.RED))
-            elif root.action == "move":
-                tags.append(c.paint(root.extra or "moved", c.CYAN))
-            elif root.action == "copy":
-                tags.append(c.paint(root.extra or "copied", c.CYAN))
-            elif root.extra:
-                tags.append(c.paint(root.extra, c.GREEN if "+" in root.extra else c.SLATE))
-            tag_str = f" {c.paint('(', c.SLATE)}{', '.join(tags)}{c.paint(')', c.SLATE)}" if tags else ""
-
-            if root.is_dir:
-                root_color = c.RED if root.action == "delete" else c.CYAN
-                lines.append(f"  {c.paint(root.name + '/', root_color, bold=True)}{tag_str}")
-                if root.children:
-                    lines.extend(render_children(root.children, prefix="  "))
-            else:
-                lines.append(f"  {c.paint(root.name, c.WHITE)}{tag_str}")
+            lines.append(f"  {self._node_label(root)}")
+            if root.is_dir and root.children:
+                lines.extend(render_children(root.children, prefix="  "))
 
         return lines
 
@@ -706,35 +670,11 @@ class TerminalUI(PromptMixin, MessageMixin, PanelMixin):
 
     def parse_check_success(self, count: int) -> None:
         c = self.palette
-        noun = "operation" if count == 1 else "operations"
         self._card("Syntax Check Passed", "ok", [
-            self._line(f"Parsed {count} {noun} cleanly without errors.", c.WHITE, bold=True),
+            self._line(f"Parsed {plural(count, 'operation')} cleanly without errors.", c.WHITE, bold=True),
             self._kv("Mode", c.paint("parser-only (debug)", c.CYAN)),
             self._kv("Filesystem", c.paint("not touched / not queried", c.SLATE)),
         ])
 
-    # ------------------------------------------------------------------ #
-    # Clipboard / commit flow
-    # ------------------------------------------------------------------ #
-
-    # ------------------------------------------------------------------ #
-    # Warnings, errors & recovery
-    # ------------------------------------------------------------------ #
-
-    _ERROR_HINTS = (
-        ("FUZZY_SYNTAX_ERROR", "Fuzzy replacement produced invalid syntax or unbalanced brackets. Use an exact SEARCH anchor to avoid boundary drift."),
-        ("SEARCH_TOO_BIG", "SEARCH block is too large (limit is 60 lines / 4000 chars). Use a smaller unique anchor."),
-        ("SEARCH_NOT_FOUND", "SEARCH block didn't match. Compare against the diff above and add unique lines."),
-        ("SEARCH_AMBIGUOUS", "SEARCH target matches multiple locations. Include more surrounding lines for uniqueness."),
-        ("STALE_RANGE", "EDIT_RANGE no longer matches current file lines. FETCH the latest range and rebuild the edit."),
-        ("STALE_FILE", "File content changed since validation or preview. FETCH current content and rebuild the plan."),
-        ("RECOVERY_SAVE_FAILED", "Recovery information could not be saved. Inspect current files and retained backups before retrying."),
-        ("CONFLICTING_OPERATIONS", "The plan performs contradictory operations on the same file. Separate or order your edits."),
-        ("FORBIDDEN_COMMAND", "Dangerous or destructive pattern in RUN command. Remove forbidden flags/patterns."),
-        ("FILE_PROTECTED", "Target is a sensitive file/key. Modify configuration files manually."),
-        ("MULTIPLE_PLANS", "Multiple plan blocks found. Provide a single plan block per response."),
-        ("UNKNOWN_COMMAND", "Unsupported command. Check the hint or run 'code-exec -h' for supported instructions."),
-        ("PATCH_FAILED", "Unified diff hunk could not be matched. Verify context lines or use EDIT."),
-    )
 
 ui = TerminalUI()

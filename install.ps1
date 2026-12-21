@@ -15,7 +15,7 @@ if (-not $pythonCmd) {
 
 # 2. Target installation directory
 $localDir = (Get-Item -Path "." -ErrorAction SilentlyContinue).FullName
-$repoUrl = "https://github.com/antonino54/code_exec.git"
+$repoUrl = "https://github.com/Antonino545/code_exec.git"
 
 if (Test-Path ".\code_exec.py") {
     $installDir = $localDir

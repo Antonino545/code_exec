@@ -9,7 +9,6 @@ import urllib.error
 import urllib.request
 from pathlib import Path
 
-from code_exec_types import ROOT
 from code_exec_ui import ui
 
 GITHUB_REPO = "Antonino545/code_exec"
@@ -99,6 +98,20 @@ def get_local_commit_sha(directory: Path) -> str | None:
     return None
 
 
+def _upgrade_with(command: list[str], label: str, error_code: str) -> bool:
+    """Upgrades a packaged install through the tool that owns it."""
+    c = ui.palette
+    print(c.paint(f"  Detected {label} environment. Upgrading via {label}...", c.SLATE))
+    try:
+        res = subprocess.run([*command, "code-exec"], capture_output=True, text=True, check=True)
+    except Exception as exc:
+        ui.error(f"ERR|{error_code}|{exc}")
+        return False
+    print(c.paint(f"  ✔ {res.stdout.strip()}", c.GREEN))
+    print(c.paint("\n  ✨ code-exec successfully updated!\n", c.GREEN, bold=True))
+    return True
+
+
 def update_code_exec(target_dir: Path | None = None) -> bool:
     c = ui.palette
     install_dir = target_dir or Path(__file__).resolve().parent
@@ -136,26 +149,10 @@ def update_code_exec(target_dir: Path | None = None) -> bool:
 
     # Check if installed via pipx or uv tool
     if "pipx" in sys.prefix:
-        print(c.paint("  Detected pipx environment. Upgrading via pipx...", c.SLATE))
-        try:
-            res = subprocess.run(["pipx", "upgrade", "code-exec"], capture_output=True, text=True, check=True)
-            print(c.paint(f"  ✔ {res.stdout.strip()}", c.GREEN))
-            print(c.paint(f"\n  ✨ code-exec successfully updated!\n", c.GREEN, bold=True))
-            return True
-        except Exception as exc:
-            ui.error(f"ERR|PIPX_UPGRADE_FAILED|{exc}")
-            return False
-
-    if "uv/tools" in sys.prefix or "uv" in sys.prefix:
-        print(c.paint("  Detected uv tool environment. Upgrading via uv tool...", c.SLATE))
-        try:
-            res = subprocess.run(["uv", "tool", "upgrade", "code-exec"], capture_output=True, text=True, check=True)
-            print(c.paint(f"  ✔ {res.stdout.strip()}", c.GREEN))
-            print(c.paint(f"\n  ✨ code-exec successfully updated!\n", c.GREEN, bold=True))
-            return True
-        except Exception as exc:
-            ui.error(f"ERR|UV_UPGRADE_FAILED|{exc}")
-            return False
+        return _upgrade_with(["pipx", "upgrade"], "pipx", "PIPX_UPGRADE_FAILED")
+    # A path component, so a directory that merely contains "uv" does not match.
+    if "uv" in Path(sys.prefix).parts:
+        return _upgrade_with(["uv", "tool", "upgrade"], "uv tool", "UV_UPGRADE_FAILED")
 
     if (install_dir / ".git").exists():
         print(c.paint(f"  Updating git repository at {install_dir}...", c.SLATE))
@@ -169,7 +166,7 @@ def update_code_exec(target_dir: Path | None = None) -> bool:
             ui.error(f"ERR|GIT_PULL_FAILED|{exc.stderr or exc}")
             return False
 
-    print(c.paint(f"  Downloading updated modules to staging directory...", c.SLATE))
+    print(c.paint("  Downloading updated modules to staging directory...", c.SLATE))
     with tempfile.TemporaryDirectory() as tmp_dir:
         staging_dir = Path(tmp_dir)
         downloaded = {}

@@ -28,7 +28,6 @@ from code_exec_types import (
     PROTECTED_SUFFIXES,
     ROOT,
     Unverifiable,
-    clean_path,
 )
 from code_exec_ui import ui
 

@@ -7,136 +7,45 @@ fetching, and post-apply verification.
 
 from __future__ import annotations
 
-import argparse
-import difflib
-import hashlib
 import io
-import os
-import re
 import shutil
 import signal
 import subprocess
 import sys
-import traceback
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 from code_exec_guards import check_python_syntax
 from code_exec_ui import ui
 # Re-exported so existing callers keep importing these from here.
-from code_exec_fetch import _find_symbol_range, handle_fetch_operations
-from code_exec_git import generate_commit_prompt, perform_git_commit
+from code_exec_fetch import _find_symbol_range, handle_fetch_operations  # noqa: F401 (re-export)
+from code_exec_git import generate_commit_prompt, perform_git_commit  # noqa: F401 (re-export)
 
-# Re-export types, constants, and errors for backward compatibility
-from code_exec_types import (
-    ALLOWED_RUN_COMMAND_PREFIXES,
-    COMMANDS,
-    DEFAULT_RUN_TIMEOUT,
-    FORBIDDEN_RUN_SUBSTRINGS,
-    INTERACTIVE_ONLY_PREFIXES,
-    PROTECTED_FILE_EXACT,
-    PROTECTED_NAMES,
-    PROTECTED_SUFFIXES,
-    SHELL_CHAINING_OPERATORS,
-    CommandFailed,
-    FuzzyCandidate,
-    MatchResult,
-    OpError,
-    Operation,
-    ROOT,
-    Unverifiable,
-    clean_path,
-)
+from code_exec_types import CommandFailed, OpError, Operation, ROOT  # noqa: F401 (re-export)
+from code_exec_sandbox import build_strict_command, sandbox_available
+from code_exec_matcher import find_unique  # noqa: F401 (re-export)
 
-# Re-export sandbox and validation
-from code_exec_sandbox import (
-    build_sandboxed_command,
-    build_strict_command,
-    sandbox_available,
-    validate_run_command,
-)
-
-# Re-export matching engine
-from code_exec_matcher import (
-    CONFIDENT_THRESHOLD,
-    RESOLVER_THRESHOLD,
-    _adjust_indentation,
-    _find_closest_match,
-    _find_high_similarity_candidates,
-    _find_high_similarity_match,
-    _get_leading_indent,
-    _match_line_spans,
-    _normalize_jsx_line,
-    _semantic_similarity,
-    _strip_symbols_and_emojis,
-    apply_unified_patch,
-    find_all,
-    find_unique,
-    parse_unified_diff,
-)
-
-# Re-export parser and clipboard
-from code_exec_parser import (
-    expect_keyword,
-    extract_plan,
-    get_clipboard,
-    parse_operations,
-    read_block,
-    set_clipboard,
-    set_clipboard_file,
-)
-
-# Re-export filesystems and path/text helpers
-from code_exec_fs import (
-    BACKUP_ROOT,
-    NEW_FILE_MODE,
-    RealFS,
-    VirtualFS,
-    _remove,
-    atomic_write,
-    newline_style,
-    read_text,
-    rel,
-    safe_path,
-    undo_last_run,
-    with_newlines,
-)
+from code_exec_fs import RealFS, VirtualFS
 
 # Moved to smaller modules; re-exported so existing imports keep working.
-from code_exec_host import (  # noqa: F401
-    _project_root,
-    get_clipboard,
-    set_clipboard,
-    set_clipboard_file,
-)
+from code_exec_host import _project_root, get_clipboard, set_clipboard
 from code_exec_fuzzy_review import (  # noqa: F401
     AUDIT_FUZZY_RESOLUTIONS,
     interactive_fuzzy_resolver,
     validate_fuzzy_replacement_safety,
 )
-from code_exec_errors import (  # noqa: F401
-    MAX_ATTACH_CHARS,
-    MAX_ATTACH_LINES,
+from code_exec_errors import (  # noqa: F401 (re-export)
     _error_history,
-    _excerpt_section,
     _extract_candidate_diff,
     _extract_operation_context,
     _get_error_guidance,
-    _recovery_guidance,
     _trim_output,
     copy_error_to_clipboard,
     copy_verification_error_to_clipboard,
     describe_exception,
 )
-from code_exec_ops import (  # noqa: F401
-    _cached_match,
-    _remember_original,
-    _shifted_range,
-    _stale_range_hint,
-    execute,
-)
+from code_exec_ops import _stale_range_hint, execute  # noqa: F401 (re-export)
 from code_exec_preflight import (  # noqa: F401
-    _lines,
     check_paths,
     describe_operation,
     generate_plan_diff,
@@ -144,10 +53,6 @@ from code_exec_preflight import (  # noqa: F401
     should_show_folder_tree,
 )
 
-
-# ============================================================
-# Operation execution
-# ============================================================
 
 # ============================================================
 # Display

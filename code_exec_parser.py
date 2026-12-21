@@ -1,23 +1,16 @@
 from __future__ import annotations
 
 import difflib
-import os
 import re
-import subprocess
-import sys
-import textwrap
-from pathlib import Path
 from typing import Callable
 
-from code_exec_types import COMMANDS, Operation, OpError, clean_path
+from code_exec_types import COMMANDS, Operation, OpError
 
 # Moved to smaller modules; re-exported so existing imports keep working.
-from code_exec_plan_syntax import (  # noqa: F401
+from code_exec_plan_syntax import (  # noqa: F401 (re-export)
     COMMAND_ALIASES,
     PRINT_WARNINGS,
-    WARNINGS,
     _ARROW,
-    _BLOCK_KEYWORDS,
     _CLOSE_STRICT,
     _DIFF_CLOSE,
     _DIFF_OPEN,
@@ -26,48 +19,18 @@ from code_exec_plan_syntax import (  # noqa: F401
     _OPEN_LINE,
     _OPEN_SUFFIX,
     _PAIR_COMMANDS,
-    _PRINTED,
-    _PROSE_STOPWORDS,
     _SHELL_WORDS,
-    _THINK_TAG,
-    _ZERO_WIDTH,
     _warn,
     take_warnings,
 )
-from code_exec_clipboard import (  # noqa: F401
-    _get_clipboard_darwin_native,
+from code_exec_clipboard import (  # noqa: F401 (re-export)
     get_clipboard,
     get_clipboard_change_count,
     set_clipboard,
     set_clipboard_file,
 )
-from code_exec_sanitize import (  # noqa: F401
-    _HTML_EXTENSIONS,
-    _PROJECT_FILES_CACHE,
-    _TEX_EXTENSIONS,
-    _dedent_plan,
-    _first_token,
-    _fix_line,
-    _get_project_files,
-    _is_strict_command,
-    _known_line_tokens,
-    _norm_path,
-    _normalize,
-    _path,
-    _resolve_hallucinated_path,
-    _sanitize_file_glitches,
-    _sanitize_universal_glitches,
-    clear_path_cache,
-)
-from code_exec_extract import (  # noqa: F401
-    _find_plan_start,
-    _has_later_command,
-    _is_code_exec_fence,
-    _is_prose,
-    _parses_cleanly,
-    extract_plan,
-    has_plan,
-)
+from code_exec_sanitize import _is_strict_command, _normalize, _path, _sanitize_file_glitches
+from code_exec_extract import _has_later_command, _is_prose, extract_plan, has_plan  # noqa: F401 (re-export)
 
 # A reply with no plan at all (a normal answer, a question...) is not an error: extract_plan
 # returns "" and parse_operations("") returns []. A plan that was started but is broken or cut
