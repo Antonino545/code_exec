@@ -426,6 +426,8 @@ class RealFS(PlanFS):
     def run(self, command: str):
         needs_prompt = validate_run_command(command)
         ui.command(command)
+        # Asking about an allow-listed command must not change how it runs.
+        custom = needs_prompt
 
         remembered = command in self.remembered
         strict = False
@@ -457,7 +459,7 @@ class RealFS(PlanFS):
             shown_cmd = f"{command} (sandboxed; --mode ask runs it with your approval)"
             self.auto_ran.append(command)
         else:
-            actual_cmd, extra_env = build_sandboxed_command(command, needs_prompt)
+            actual_cmd, extra_env = build_sandboxed_command(command, custom)
             shown_cmd = actual_cmd
             run_env = os.environ.copy()
             if extra_env:
