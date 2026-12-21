@@ -1,13 +1,12 @@
 from __future__ import annotations
 
 import fnmatch
-import os
 import re
 import shutil
 import subprocess
 from pathlib import Path
 from code_exec_parser import extract_plan, parse_operations
-from code_exec_types import PROTECTED_FILE_EXACT, PROTECTED_NAMES, PROTECTED_SUFFIXES, ROOT, OpError
+from code_exec_types import PROTECTED_FILE_EXACT, PROTECTED_NAMES, PROTECTED_SUFFIXES
 
 DEFAULT_IGNORE_PATTERNS = [
     ".git",
@@ -226,11 +225,28 @@ def estimate_tokens(text: str) -> int:
     return max(words, int(chars / 3.8))
 
 
-def _extract_go_skeleton(rel_name: str, lines: list[str]) -> str | None:
-    out_lines = [
-        f"// Skeleton: {rel_name} ({len(lines)} lines)",
-        f"// Use 'FETCH {rel_name}:<start>-<end>' to inspect full implementation\n",
+def _skeleton_header(rel_name: str, lines: list[str], comment: str = "//") -> list[str]:
+    return [
+        f"{comment} Skeleton: {rel_name} ({len(lines)} lines)",
+        f"{comment} Use 'FETCH {rel_name}:<start>-<end>' to inspect full implementation\n",
     ]
+
+
+def _flush_doc(out_lines: list[str], curr_doc: list[str], keep: int) -> None:
+    """Attaches the last `keep` pending doc lines to the declaration that follows them."""
+    out_lines.extend(curr_doc[-keep:])
+    curr_doc.clear()
+
+
+def _finish_skeleton(out_lines: list[str], lines: list[str], comment: str = "//") -> str | None:
+    """None when nothing beyond the header was found, so the caller can fall back."""
+    if len(out_lines) <= 2:
+        return None
+    return "\n".join(out_lines) + f"\n\n{comment} ... [{len(lines)} total lines]\n"
+
+
+def _extract_go_skeleton(rel_name: str, lines: list[str]) -> str | None:
+    out_lines = _skeleton_header(rel_name, lines)
     curr_doc: list[str] = []
     in_import_block = False
     in_const_var_block = False
@@ -278,20 +294,8 @@ def _extract_go_skeleton(rel_name: str, lines: list[str]) -> str | None:
             continue
 
         if ln and not ln[0].isspace():
-            m_fn = fn_pattern.match(ln)
-            if m_fn:
-                if curr_doc:
-                    out_lines.extend(curr_doc[-4:])
-                    curr_doc.clear()
-                sig = ln.split("{")[0].rstrip()
-                out_lines.append(f"{sig} ... (line {idx})")
-                continue
-
-            m_type = type_pattern.match(ln)
-            if m_type:
-                if curr_doc:
-                    out_lines.extend(curr_doc[-4:])
-                    curr_doc.clear()
+            if fn_pattern.match(ln) or type_pattern.match(ln):
+                _flush_doc(out_lines, curr_doc, 4)
                 sig = ln.split("{")[0].rstrip()
                 out_lines.append(f"{sig} ... (line {idx})")
                 continue
@@ -304,16 +308,11 @@ def _extract_go_skeleton(rel_name: str, lines: list[str]) -> str | None:
         if raw_stripped:
             curr_doc.clear()
 
-    if len(out_lines) > 2:
-        return "\n".join(out_lines) + f"\n\n// ... [{len(lines)} total lines]\n"
-    return None
+    return _finish_skeleton(out_lines, lines)
 
 
 def _extract_rust_skeleton(rel_name: str, lines: list[str]) -> str | None:
-    out_lines = [
-        f"// Skeleton: {rel_name} ({len(lines)} lines)",
-        f"// Use 'FETCH {rel_name}:<start>-<end>' to inspect full implementation\n",
-    ]
+    out_lines = _skeleton_header(rel_name, lines)
     curr_doc: list[str] = []
 
     decl_pattern = re.compile(
@@ -338,9 +337,7 @@ def _extract_rust_skeleton(rel_name: str, lines: list[str]) -> str | None:
         if ln and not ln[0].isspace():
             m = decl_pattern.match(ln)
             if m:
-                if curr_doc:
-                    out_lines.extend(curr_doc[-4:])
-                    curr_doc.clear()
+                _flush_doc(out_lines, curr_doc, 4)
                 sig = ln.split("{")[0].split(";")[0].rstrip()
                 out_lines.append(f"{sig} ... (line {idx})")
                 continue
@@ -348,16 +345,11 @@ def _extract_rust_skeleton(rel_name: str, lines: list[str]) -> str | None:
         if raw_stripped:
             curr_doc.clear()
 
-    if len(out_lines) > 2:
-        return "\n".join(out_lines) + f"\n\n// ... [{len(lines)} total lines]\n"
-    return None
+    return _finish_skeleton(out_lines, lines)
 
 
 def _extract_jvm_csharp_skeleton(rel_name: str, lines: list[str], suffix: str) -> str | None:
-    out_lines = [
-        f"// Skeleton: {rel_name} ({len(lines)} lines)",
-        f"// Use 'FETCH {rel_name}:<start>-<end>' to inspect full implementation\n",
-    ]
+    out_lines = _skeleton_header(rel_name, lines)
     curr_doc: list[str] = []
     in_block_doc = False
 
@@ -396,18 +388,14 @@ def _extract_jvm_csharp_skeleton(rel_name: str, lines: list[str], suffix: str) -
             indent = "    " if (ln.startswith("    ") or ln.startswith("\t")) else ""
             m_class = class_pattern.match(raw_stripped)
             if m_class:
-                if curr_doc:
-                    out_lines.extend(curr_doc[-4:])
-                    curr_doc.clear()
+                _flush_doc(out_lines, curr_doc, 4)
                 sig = raw_stripped.split("{")[0].rstrip()
                 out_lines.append(f"{indent}{sig} ... (line {idx})")
                 continue
 
             m_method = method_pattern.match(raw_stripped)
             if m_method and ("(" in raw_stripped and ")" in raw_stripped):
-                if curr_doc:
-                    out_lines.extend(curr_doc[-2:])
-                    curr_doc.clear()
+                _flush_doc(out_lines, curr_doc, 2)
                 sig = raw_stripped.split("{")[0].split(";")[0].rstrip()
                 out_lines.append(f"{indent}{sig} ... (line {idx})")
                 continue
@@ -415,16 +403,11 @@ def _extract_jvm_csharp_skeleton(rel_name: str, lines: list[str], suffix: str) -
         if raw_stripped and not in_block_doc:
             curr_doc.clear()
 
-    if len(out_lines) > 2:
-        return "\n".join(out_lines) + f"\n\n// ... [{len(lines)} total lines]\n"
-    return None
+    return _finish_skeleton(out_lines, lines)
 
 
 def _extract_c_cpp_skeleton(rel_name: str, lines: list[str]) -> str | None:
-    out_lines = [
-        f"// Skeleton: {rel_name} ({len(lines)} lines)",
-        f"// Use 'FETCH {rel_name}:<start>-<end>' to inspect full implementation\n",
-    ]
+    out_lines = _skeleton_header(rel_name, lines)
     curr_doc: list[str] = []
 
     type_pattern = re.compile(r"^(?:typedef\s+)?(struct|class|enum|union)\s+([A-Za-z0-9_]+)?")
@@ -445,18 +428,14 @@ def _extract_c_cpp_skeleton(rel_name: str, lines: list[str]) -> str | None:
         if ln and not ln[0].isspace():
             m_type = type_pattern.match(ln)
             if m_type:
-                if curr_doc:
-                    out_lines.extend(curr_doc[-4:])
-                    curr_doc.clear()
+                _flush_doc(out_lines, curr_doc, 4)
                 sig = ln.split("{")[0].rstrip()
                 out_lines.append(f"{sig} ... (line {idx})")
                 continue
 
             m_func = func_pattern.match(ln)
             if m_func and ("(" in ln and ")" in ln):
-                if curr_doc:
-                    out_lines.extend(curr_doc[-3:])
-                    curr_doc.clear()
+                _flush_doc(out_lines, curr_doc, 3)
                 sig = ln.split("{")[0].split(";")[0].rstrip()
                 out_lines.append(f"{sig} ... (line {idx})")
                 continue
@@ -464,16 +443,11 @@ def _extract_c_cpp_skeleton(rel_name: str, lines: list[str]) -> str | None:
         if raw_stripped:
             curr_doc.clear()
 
-    if len(out_lines) > 2:
-        return "\n".join(out_lines) + f"\n\n// ... [{len(lines)} total lines]\n"
-    return None
+    return _finish_skeleton(out_lines, lines)
 
 
 def _extract_ruby_skeleton(rel_name: str, lines: list[str]) -> str | None:
-    out_lines = [
-        f"# Skeleton: {rel_name} ({len(lines)} lines)",
-        f"# Use 'FETCH {rel_name}:<start>-<end>' to inspect full implementation\n",
-    ]
+    out_lines = _skeleton_header(rel_name, lines, "#")
     curr_doc: list[str] = []
 
     for idx, ln in enumerate(lines, 1):
@@ -491,31 +465,22 @@ def _extract_ruby_skeleton(rel_name: str, lines: list[str]) -> str | None:
         if ln and (not ln[0].isspace() or ln.startswith("  ") or ln.startswith("\t")):
             indent = "  " if (ln.startswith("  ") or ln.startswith("\t")) else ""
             if raw_stripped.startswith("class ") or raw_stripped.startswith("module "):
-                if curr_doc:
-                    out_lines.extend(curr_doc[-3:])
-                    curr_doc.clear()
+                _flush_doc(out_lines, curr_doc, 3)
                 out_lines.append(f"{indent}{raw_stripped} ... (line {idx})")
                 continue
             if raw_stripped.startswith("def "):
-                if curr_doc:
-                    out_lines.extend(curr_doc[-2:])
-                    curr_doc.clear()
+                _flush_doc(out_lines, curr_doc, 2)
                 out_lines.append(f"{indent}{raw_stripped} ... (line {idx})")
                 continue
 
         if raw_stripped:
             curr_doc.clear()
 
-    if len(out_lines) > 2:
-        return "\n".join(out_lines) + f"\n\n# ... [{len(lines)} total lines]\n"
-    return None
+    return _finish_skeleton(out_lines, lines, "#")
 
 
 def _extract_php_skeleton(rel_name: str, lines: list[str]) -> str | None:
-    out_lines = [
-        f"// Skeleton: {rel_name} ({len(lines)} lines)",
-        f"// Use 'FETCH {rel_name}:<start>-<end>' to inspect full implementation\n",
-    ]
+    out_lines = _skeleton_header(rel_name, lines)
     curr_doc: list[str] = []
 
     decl_pattern = re.compile(r"^(?:(?:final|abstract|readonly)\s+)?(class|interface|trait|enum)\s+([A-Za-z0-9_]+)")
@@ -537,18 +502,14 @@ def _extract_php_skeleton(rel_name: str, lines: list[str]) -> str | None:
             indent = "    " if (ln.startswith("    ") or ln.startswith("\t")) else ""
             m_decl = decl_pattern.match(raw_stripped)
             if m_decl:
-                if curr_doc:
-                    out_lines.extend(curr_doc[-3:])
-                    curr_doc.clear()
+                _flush_doc(out_lines, curr_doc, 3)
                 sig = raw_stripped.split("{")[0].rstrip()
                 out_lines.append(f"{indent}{sig} ... (line {idx})")
                 continue
 
             m_func = func_pattern.match(raw_stripped)
             if m_func:
-                if curr_doc:
-                    out_lines.extend(curr_doc[-2:])
-                    curr_doc.clear()
+                _flush_doc(out_lines, curr_doc, 2)
                 sig = raw_stripped.split("{")[0].split(";")[0].rstrip()
                 out_lines.append(f"{indent}{sig} ... (line {idx})")
                 continue
@@ -556,9 +517,115 @@ def _extract_php_skeleton(rel_name: str, lines: list[str]) -> str | None:
         if raw_stripped:
             curr_doc.clear()
 
-    if len(out_lines) > 2:
-        return "\n".join(out_lines) + f"\n\n// ... [{len(lines)} total lines]\n"
+    return _finish_skeleton(out_lines, lines)
+
+
+def _extract_python_skeleton(rel_name: str, lines: list[str], content: str) -> str | None:
+    import ast
+
+    try:
+        tree = ast.parse(content)
+        skel_lines = _skeleton_header(rel_name, lines, "#")
+        doc = ast.get_docstring(tree)
+        if doc:
+            first_doc = doc.strip().split("\n")[0]
+            skel_lines.append(f'"""{first_doc}"""\n')
+        for node in ast.iter_child_nodes(tree):
+            if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef)):
+                prefix = "async def" if isinstance(node, ast.AsyncFunctionDef) else "def"
+                args = [a.arg for a in node.args.args]
+                fdoc = ast.get_docstring(node)
+                doc_hint = f'  # """{fdoc.strip().splitlines()[0][:50]}..."""' if fdoc else ""
+                skel_lines.append(f"{prefix} {node.name}({', '.join(args)}): ... (lines {node.lineno}-{node.end_lineno}){doc_hint}")
+            elif isinstance(node, ast.ClassDef):
+                bases = [getattr(b, "id", getattr(b, "attr", "...")) for b in node.bases]
+                base_str = f"({', '.join(bases)})" if bases else ""
+                skel_lines.append(f"class {node.name}{base_str}: ... (lines {node.lineno}-{node.end_lineno})")
+                for sub in node.body:
+                    if isinstance(sub, (ast.FunctionDef, ast.AsyncFunctionDef)):
+                        mprefix = "async def" if isinstance(sub, ast.AsyncFunctionDef) else "def"
+                        margs = [a.arg for a in sub.args.args]
+                        skel_lines.append(f"    {mprefix} {sub.name}({', '.join(margs)}): ... (lines {sub.lineno}-{sub.end_lineno})")
+        if len(skel_lines) > 2:
+            return "\n".join(skel_lines) + "\n"
+    except Exception:
+        pass
     return None
+
+
+def _extract_js_skeleton(rel_name: str, lines: list[str]) -> str | None:
+    out_lines = _skeleton_header(rel_name, lines)
+
+    # 1. Capture imports and top-level JSDocs
+    in_jsdoc = False
+    curr_doc: list[str] = []
+
+    # Regex matching ONLY top-level declarations (no leading spaces/tabs)
+    top_decl_pattern = re.compile(
+        r"^(export\s+)?(default\s+)?(async\s+)?(function\*?|class|interface|type|const|let|var)\s+([A-Za-z0-9_$]+)(\s*:\s*[^=]+)?(\s*=\s*(?:React\.(?:memo|forwardRef)|use[A-Z0-9]\w*|\([^)]*\)\s*=>|\w+))?"
+    )
+    export_named_pattern = re.compile(r"^export\s+\{([^}]+)\}")
+
+    for idx, ln in enumerate(lines, 1):
+        raw_stripped = ln.strip()
+
+        # Track block comments / JSDocs at top level
+        if ln.startswith("/**") or (in_jsdoc and ln.startswith(" *")):
+            in_jsdoc = True
+            curr_doc.append(raw_stripped)
+            continue
+        if in_jsdoc and (ln.startswith(" */") or raw_stripped.endswith("*/")):
+            curr_doc.append(raw_stripped)
+            in_jsdoc = False
+            continue
+
+        # Capture imports
+        if ln.startswith("import ") or ln.startswith("import{"):
+            clean_imp = re.sub(r"\s+", " ", raw_stripped)
+            out_lines.append(clean_imp)
+            curr_doc.clear()
+            continue
+
+        # Only inspect statements starting at column 0 (indentation == 0)
+        if ln and not ln[0].isspace():
+            m = top_decl_pattern.match(ln)
+            if m:
+                # Append associated doc if present
+                _flush_doc(out_lines, curr_doc, 6)
+
+                # Clean signature
+                sig = ln.split("{")[0].split(";")[0].rstrip()
+                if "=>" in sig:
+                    sig = sig.split("=>")[0].strip() + " => ..."
+                elif "=" in sig and not ("(" in sig and ")" in sig):
+                    sig = sig.split("=")[0].strip()
+                else:
+                    sig = sig.rstrip()
+                out_lines.append(f"{sig} ... (line {idx})")
+                continue
+
+            m_exp = export_named_pattern.match(ln)
+            if m_exp:
+                exported_names = re.sub(r"[ \t\n]+", " ", m_exp.group(1)).strip()
+                out_lines.append(f"export {{ {exported_names} }} (line {idx})")
+                curr_doc.clear()
+                continue
+
+        # Reset doc if normal line encountered
+        if not in_jsdoc and raw_stripped:
+            curr_doc.clear()
+
+    return _finish_skeleton(out_lines, lines)
+
+
+_SKELETON_EXTRACTORS = {
+    **dict.fromkeys((".c", ".cpp", ".cc", ".cxx", ".h", ".hpp", ".hxx"), _extract_c_cpp_skeleton),
+    **dict.fromkeys((".js", ".jsx", ".ts", ".tsx", ".mjs", ".cjs"), _extract_js_skeleton),
+    ".go": _extract_go_skeleton,
+    ".rs": _extract_rust_skeleton,
+    ".rb": _extract_ruby_skeleton,
+    ".php": _extract_php_skeleton,
+}
 
 
 def generate_skeleton(
@@ -589,147 +656,15 @@ def _build_skeleton(file_path: Path, max_lines: int, rel_name: str) -> str:
         return content
 
     suffix = file_path.suffix.lower()
-
-    # Python: parse AST to extract function and class signatures
     if suffix == ".py":
-        import ast
-        try:
-            tree = ast.parse(content)
-            skel_lines = [
-                f"# Skeleton: {rel_name} ({len(lines)} lines)",
-                f"# Use 'FETCH {rel_name}:<start>-<end>' to inspect full implementation\n",
-            ]
-            doc = ast.get_docstring(tree)
-            if doc:
-                first_doc = doc.strip().split("\n")[0]
-                skel_lines.append(f'"""{first_doc}"""\n')
-            for node in ast.iter_child_nodes(tree):
-                if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef)):
-                    prefix = "async def" if isinstance(node, ast.AsyncFunctionDef) else "def"
-                    args = [a.arg for a in node.args.args]
-                    fdoc = ast.get_docstring(node)
-                    doc_hint = f'  # """{fdoc.strip().splitlines()[0][:50]}..."""' if fdoc else ""
-                    skel_lines.append(f"{prefix} {node.name}({', '.join(args)}): ... (lines {node.lineno}-{node.end_lineno}){doc_hint}")
-                elif isinstance(node, ast.ClassDef):
-                    bases = [getattr(b, "id", getattr(b, "attr", "...")) for b in node.bases]
-                    base_str = f"({', '.join(bases)})" if bases else ""
-                    skel_lines.append(f"class {node.name}{base_str}: ... (lines {node.lineno}-{node.end_lineno})")
-                    for sub in node.body:
-                        if isinstance(sub, (ast.FunctionDef, ast.AsyncFunctionDef)):
-                            mprefix = "async def" if isinstance(sub, ast.AsyncFunctionDef) else "def"
-                            margs = [a.arg for a in sub.args.args]
-                            skel_lines.append(f"    {mprefix} {sub.name}({', '.join(margs)}): ... (lines {sub.lineno}-{sub.end_lineno})")
-            if len(skel_lines) > 2:
-                return "\n".join(skel_lines) + "\n"
-        except Exception:
-            pass
-
-    # Go: package, types, funcs, methods
-    if suffix == ".go":
-        res = _extract_go_skeleton(rel_name, lines)
-        if res:
-            return res
-
-    # Rust: use, structs, enums, traits, impls, fns
-    if suffix == ".rs":
-        res = _extract_rust_skeleton(rel_name, lines)
-        if res:
-            return res
-
-    # Java, Kotlin, C#
-    if suffix in {".java", ".kt", ".kts", ".cs"}:
+        res = _extract_python_skeleton(rel_name, lines, content)
+    elif suffix in {".java", ".kt", ".kts", ".cs"}:
         res = _extract_jvm_csharp_skeleton(rel_name, lines, suffix)
-        if res:
-            return res
-
-    # C, C++
-    if suffix in {".c", ".cpp", ".cc", ".cxx", ".h", ".hpp", ".hxx"}:
-        res = _extract_c_cpp_skeleton(rel_name, lines)
-        if res:
-            return res
-
-    # Ruby
-    if suffix == ".rb":
-        res = _extract_ruby_skeleton(rel_name, lines)
-        if res:
-            return res
-
-    # PHP
-    if suffix == ".php":
-        res = _extract_php_skeleton(rel_name, lines)
-        if res:
-            return res
-
-    # JavaScript / TypeScript / React JSX & TSX signature extraction
-    if suffix in {".js", ".jsx", ".ts", ".tsx", ".mjs", ".cjs"}:
-        out_lines = [
-            f"// Skeleton: {rel_name} ({len(lines)} lines)",
-            f"// Use 'FETCH {rel_name}:<start>-<end>' to inspect full implementation\n",
-        ]
-        
-        # 1. Capture imports and top-level JSDocs
-        in_jsdoc = False
-        curr_doc: list[str] = []
-        
-        # Regex matching ONLY top-level declarations (no leading spaces/tabs)
-        top_decl_pattern = re.compile(
-            r"^(export\s+)?(default\s+)?(async\s+)?(function\*?|class|interface|type|const|let|var)\s+([A-Za-z0-9_$]+)(\s*:\s*[^=]+)?(\s*=\s*(?:React\.(?:memo|forwardRef)|use[A-Z0-9]\w*|\([^)]*\)\s*=>|\w+))?"
-        )
-        export_named_pattern = re.compile(r"^export\s+\{([^}]+)\}")
-
-        for idx, ln in enumerate(lines, 1):
-            raw_stripped = ln.strip()
-            
-            # Track block comments / JSDocs at top level
-            if ln.startswith("/**") or (in_jsdoc and ln.startswith(" *")):
-                in_jsdoc = True
-                curr_doc.append(raw_stripped)
-                continue
-            if in_jsdoc and (ln.startswith(" */") or raw_stripped.endswith("*/")):
-                curr_doc.append(raw_stripped)
-                in_jsdoc = False
-                continue
-
-            # Capture imports
-            if ln.startswith("import ") or ln.startswith("import{"):
-                clean_imp = re.sub(r"\s+", " ", raw_stripped)
-                out_lines.append(clean_imp)
-                curr_doc.clear()
-                continue
-
-            # Only inspect statements starting at column 0 (indentation == 0)
-            if ln and not ln[0].isspace():
-                m = top_decl_pattern.match(ln)
-                if m:
-                    # Append associated doc if present
-                    if curr_doc:
-                        out_lines.extend(curr_doc[-6:])
-                        curr_doc.clear()
-                    
-                    # Clean signature
-                    sig = ln.split("{")[0].split(";")[0].rstrip()
-                    if "=>" in sig:
-                        sig = sig.split("=>")[0].strip() + " => ..."
-                    elif "=" in sig and not ("(" in sig and ")" in sig):
-                        sig = sig.split("=")[0].strip()
-                    else:
-                        sig = sig.rstrip()
-                    out_lines.append(f"{sig} ... (line {idx})")
-                    continue
-                
-                m_exp = export_named_pattern.match(ln)
-                if m_exp:
-                    exported_names = re.sub(r"[ \t\n]+", " ", m_exp.group(1)).strip()
-                    out_lines.append(f"export {{ {exported_names} }} (line {idx})")
-                    curr_doc.clear()
-                    continue
-
-            # Reset doc if normal line encountered
-            if not in_jsdoc and raw_stripped:
-                curr_doc.clear()
-
-        if len(out_lines) > 2:
-            return "\n".join(out_lines) + f"\n\n// ... [{len(lines)} total lines]\n"
+    else:
+        extractor = _SKELETON_EXTRACTORS.get(suffix)
+        res = extractor(rel_name, lines) if extractor else None
+    if res:
+        return res
 
     # Default fallback: keep header lines + truncation hint
     head = lines[:15]
@@ -785,6 +720,57 @@ def ensure_git_exclude_entry(root: Path, entry: str) -> bool:
         return False
 
 
+def _collect_export_files(
+    root: Path,
+    plan_text: str | None,
+    export_all: bool,
+    patterns: list[str],
+    exclude: Path,
+) -> tuple[list[Path], int]:
+    """
+    Returns (files to export, ignored count): the files a plan names (plus project
+    manifests), or everything under `root`. `exclude` is the export's own output.
+    """
+    candidate_files: list[Path] = []
+    requested_paths = extract_files_from_plan(plan_text or "") if not export_all else []
+
+    if requested_paths:
+        for p_str in requested_paths:
+            p = root / p_str
+            if p.is_file():
+                candidate_files.append(p)
+            elif p.is_dir():
+                candidate_files.extend(sub for sub in p.rglob("*") if sub.is_file())
+
+        for manifest in ("package.json", "pyproject.toml", "Cargo.toml", "go.mod", "README.md"):
+            m_path = root / manifest
+            if m_path.is_file() and m_path not in candidate_files:
+                candidate_files.append(m_path)
+    else:
+        for p in root.rglob("*"):
+            # Never include the output, even if partially created
+            try:
+                if exclude in p.parents or p.resolve() == exclude.resolve():
+                    continue
+            except (OSError, RuntimeError):
+                pass
+            if p.is_file():
+                candidate_files.append(p)
+
+    included_files: list[Path] = []
+    ignored_count = 0
+    for file_path in candidate_files:
+        try:
+            rel_path = file_path.relative_to(root)
+        except ValueError:
+            continue
+        if is_path_ignored(rel_path, is_dir=False, patterns=patterns):
+            ignored_count += 1
+        else:
+            included_files.append(file_path)
+    return included_files, ignored_count
+
+
 def create_plan_folder(
     plan_text: str | None = None,
     output_dirname: str = "context",
@@ -820,50 +806,11 @@ def create_plan_folder(
     target_dir.mkdir(parents=True, exist_ok=True)
 
     # 2. Collect candidate files from clean workspace
-    candidate_files: list[Path] = []
-    requested_paths = extract_files_from_plan(plan_text or "") if not export_all else []
-
-    if requested_paths:
-        for p_str in requested_paths:
-            p = root / p_str
-            if p.is_file():
-                candidate_files.append(p)
-            elif p.is_dir():
-                for sub in p.rglob("*"):
-                    if sub.is_file():
-                        candidate_files.append(sub)
-
-        for manifest in ("package.json", "pyproject.toml", "Cargo.toml", "go.mod", "README.md"):
-            m_path = root / manifest
-            if m_path.is_file() and m_path not in candidate_files:
-                candidate_files.append(m_path)
-    else:
-        for p in root.rglob("*"):
-            # Never include target_dir even if partially created
-            try:
-                if target_dir in p.parents or p.resolve() == target_dir.resolve():
-                    continue
-            except (OSError, RuntimeError):
-                pass
-            if p.is_file():
-                candidate_files.append(p)
-
-    included_files: list[Path] = []
-    ignored_count = 0
+    included_files, ignored_count = _collect_export_files(
+        root, plan_text, export_all, patterns, exclude=target_dir
+    )
     total_bytes = 0
     total_tokens = 0
-
-    for file_path in candidate_files:
-        try:
-            rel_path = file_path.relative_to(root)
-        except ValueError:
-            continue
-
-        if is_path_ignored(rel_path, is_dir=False, patterns=patterns):
-            ignored_count += 1
-            continue
-
-        included_files.append(file_path)
 
     index_entries = []
     for file_path in included_files:
@@ -966,48 +913,9 @@ def create_plan_bundle(
             pass
 
     # 2. Collect candidate files from clean workspace
-    candidate_files: list[Path] = []
-    requested_paths = extract_files_from_plan(plan_text or "") if not export_all else []
-
-    if requested_paths:
-        for p_str in requested_paths:
-            p = root / p_str
-            if p.is_file():
-                candidate_files.append(p)
-            elif p.is_dir():
-                for sub in p.rglob("*"):
-                    if sub.is_file():
-                        candidate_files.append(sub)
-
-        for manifest in ("package.json", "pyproject.toml", "Cargo.toml", "go.mod", "README.md"):
-            m_path = root / manifest
-            if m_path.is_file() and m_path not in candidate_files:
-                candidate_files.append(m_path)
-    else:
-        for p in root.rglob("*"):
-            try:
-                if p.resolve() == target_path.resolve():
-                    continue
-            except (OSError, RuntimeError):
-                pass
-            if p.is_file():
-                candidate_files.append(p)
-
-    included_files: list[Path] = []
-    ignored_count = 0
-
-    for file_path in candidate_files:
-        try:
-            rel_path = file_path.relative_to(root)
-        except ValueError:
-            continue
-
-        if is_path_ignored(rel_path, is_dir=False, patterns=patterns):
-            ignored_count += 1
-            continue
-
-        included_files.append(file_path)
-
+    included_files, ignored_count = _collect_export_files(
+        root, plan_text, export_all, patterns, exclude=target_path
+    )
     included_files.sort(key=lambda p: p.relative_to(root).as_posix())
 
     bundle_sections = [

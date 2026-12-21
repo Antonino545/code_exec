@@ -11,7 +11,6 @@ from pathlib import Path
 from code_exec_types import (
     ALLOWED_RUN_COMMAND_PREFIXES,
     FORBIDDEN_RUN_SUBSTRINGS,
-    INTERACTIVE_ONLY_PREFIXES,
     SHELL_CHAINING_OPERATORS,
     OpError,
 )

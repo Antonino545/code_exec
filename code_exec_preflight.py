@@ -186,9 +186,5 @@ def preflight(operations: list[Operation]) -> tuple[str | None, int, dict]:
     return reason, (len(operations) - trigger if reason else 0), match_cache
 
 
-def _lines(text: str | None) -> int:
-    return 0 if not text else text.count("\n") + 1
-
-
 def describe_operation(op: Operation) -> str:
     return ui.describe_op(op)

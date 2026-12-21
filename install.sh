@@ -3,7 +3,7 @@ set -e
 
 # Default installation directory
 INSTALL_DIR="${CODE_EXEC_DIR:-$HOME/.code_exec_app}"
-REPO_URL="https://github.com/antonino54/code_exec.git"
+REPO_URL="https://github.com/Antonino545/code_exec.git"
 
 BOLD='\033[1m'
 CYAN='\033[38;2;137;220;235m'

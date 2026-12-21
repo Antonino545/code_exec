@@ -10,6 +10,10 @@ from code_exec_ui_base import sanitize
 from code_exec_ui_notify import play_system_sound, send_notification
 
 
+def plural(count: int, noun: str) -> str:
+    return f"{count} {noun}" if count == 1 else f"{count} {noun}s"
+
+
 class MessageMixin:
     """Status cards: results, watch events and errors."""
 
@@ -119,12 +123,12 @@ class MessageMixin:
         token_str = f"~{tokens:,} tokens ({size_kb} KB)"
         mode_str = "compact skeleton (token saver)" if compact else "full context"
         lines = [
-            f"  {c.paint('Location:', c.SLATE):<18} {c.paint(location, c.CYAN, bold=True)}",
-            f"  {c.paint('Mode:', c.SLATE):<18} {c.paint(mode_str, c.CYAN)}",
-            f"  {c.paint('Files included:', c.SLATE):<18} {c.paint(str(included), c.GREEN, bold=True)}",
-            f"  {c.paint('Est. Tokens:', c.SLATE):<18} {c.paint(token_str, c.AMBER, bold=True)}",
-            f"  {c.paint('Files ignored:', c.SLATE):<18} {c.paint(str(ignored), c.SLATE)}",
-            f"  {c.paint('Ignore file:', c.SLATE):<18} {c.paint(ignore_file, c.WHITE)}",
+            self._kv("Location", c.paint(location, c.CYAN, bold=True)),
+            self._kv("Mode", c.paint(mode_str, c.CYAN)),
+            self._kv("Included", c.paint(plural(included, "file"), c.GREEN, bold=True)),
+            self._kv("Est. Tokens", c.paint(token_str, c.AMBER, bold=True)),
+            self._kv("Ignored", c.paint(plural(ignored, "file"), c.SLATE)),
+            self._kv("Ignore file", c.paint(ignore_file, c.WHITE)),
         ]
         if copied_to_clipboard and file_path:
             lines.append("")
@@ -141,11 +145,10 @@ class MessageMixin:
     def fetch_success(self, file_count: int, total_lines: int, tokens: int = 0) -> None:
         c = self.palette
         token_str = f"~{tokens:,} tokens"
-        noun = "file" if file_count == 1 else "files"
         is_large = tokens > 18000
         tip_text = "File copied to clipboard! Paste (Cmd+V/Ctrl+V) directly into chat to attach." if is_large else "Requested file content copied to clipboard. Paste into your AI chat."
         lines = [
-            self._line(f"Loaded {file_count} requested {noun} ({total_lines} lines).", c.WHITE, bold=True),
+            self._line(f"Loaded {file_count} requested {'file' if file_count == 1 else 'files'} ({total_lines} lines).", c.WHITE, bold=True),
             self._kv("Est. Tokens", c.paint(token_str, c.AMBER, bold=True)),
             self._tip(tip_text),
         ]
@@ -167,11 +170,10 @@ class MessageMixin:
 
     def watch_plan_detected(self, op_count: int, file_count: int) -> None:
         c = self.palette
-        op_noun = "operation" if op_count == 1 else "operations"
-        file_noun = "file" if file_count == 1 else "files"
+        counts = f"{plural(op_count, 'operation')} across {plural(file_count, 'file')}"
         lines = [
             self._line("New execution plan detected on clipboard!", c.GREEN, bold=True),
-            self._kv("Plan details", c.paint(f"{op_count} {op_noun} across {file_count} {file_noun}", c.CYAN, bold=True)),
+            self._kv("Plan details", c.paint(counts, c.CYAN, bold=True)),
         ]
         self._card("AI Plan Detected", "brand", lines)
         play_system_sound("Pop")
@@ -188,68 +190,65 @@ class MessageMixin:
 
     def watch_plan_ok(self, op_count: int, file_count: int, auto: bool = False) -> None:
         c = self.palette
-        op_noun = "operation" if op_count == 1 else "operations"
-        file_noun = "file" if file_count == 1 else "files"
+        counts = f"{plural(op_count, 'operation')} across {plural(file_count, 'file')}"
         auto_str = " (auto-applied)" if auto else ""
         lines = [
             self._line(f"Plan applied successfully{auto_str}!", c.GREEN, bold=True),
-            self._kv("Result", c.paint(f"{op_count} {op_noun} across {file_count} {file_noun}", c.CYAN, bold=True)),
+            self._kv("Result", c.paint(counts, c.CYAN, bold=True)),
             self._tip("Resuming watch... Copy another AI reply to apply."),
         ]
         self._card("Plan Applied · Okay", "ok", lines)
         send_notification(
             title="code-exec ✓ Plan Applied",
             subtitle="Okay — Success",
-            message=f"Applied {op_count} {op_noun} across {file_count} {file_noun}.",
+            message=f"Applied {counts}.",
             sound="Hero",
             is_error=False,
         )
 
-    def watch_plan_error(self, message: str) -> None:
+    def _watch_failure(
+        self,
+        card_title: str,
+        headline: str,
+        label: str,
+        message: str,
+        alert: tuple[str, str, str],
+        tip: str = "",
+    ) -> None:
+        """A failed watch run: card on screen plus a desktop notification."""
         c = self.palette
         lines = [
-            self._line("Plan execution failed!", c.RED, bold=True),
-            self._kv("Error", c.paint(message, c.AMBER)),
-            self._tip("The clipboard diagnostic says what was recovered."),
+            self._line(headline, c.RED, bold=True),
+            self._kv(label, c.paint(message, c.AMBER)),
         ]
-        self._card("Plan Failed · Not Okay", "err", lines)
-        send_notification(
-            title="code-exec ✗ Application Failed",
-            subtitle="Not Okay — Error",
-            message=message,
-            sound="Sosumi",
-            is_error=True,
+        if tip:
+            lines.append(self._tip(tip))
+        self._card(f"{card_title} · Not Okay", "err", lines)
+        title, subtitle, body = alert
+        send_notification(title=title, subtitle=subtitle, message=body, sound="Sosumi", is_error=True)
+
+    def watch_plan_error(self, message: str) -> None:
+        self._watch_failure(
+            "Plan Failed", "Plan execution failed!", "Error", message,
+            ("code-exec ✗ Application Failed", "Not Okay — Error", message),
+            tip="The clipboard diagnostic says what was recovered.",
         )
 
     def watch_validation_error(self, message: str) -> None:
-        c = self.palette
-        lines = [
-            self._line("Preflight validation failed!", c.RED, bold=True),
-            self._kv("Reason", c.paint(message, c.AMBER)),
-            self._tip("Regenerate plan from AI or check file paths."),
-        ]
-        self._card("Validation Failed · Not Okay", "err", lines)
-        send_notification(
-            title="code-exec ✗ Validation Error",
-            subtitle="Not Okay — Rejected",
-            message=f"Preflight validation failed: {message[:120]}",
-            sound="Sosumi",
-            is_error=True,
+        self._watch_failure(
+            "Validation Failed", "Preflight validation failed!", "Reason", message,
+            (
+                "code-exec ✗ Validation Error",
+                "Not Okay — Rejected",
+                f"Preflight validation failed: {message[:120]}",
+            ),
+            tip="Regenerate plan from AI or check file paths.",
         )
 
     def watch_parse_error(self, message: str) -> None:
-        c = self.palette
-        lines = [
-            self._line("Detected plan in clipboard could not be parsed!", c.RED, bold=True),
-            self._kv("Syntax error", c.paint(message, c.AMBER)),
-        ]
-        self._card("Parse Error · Not Okay", "err", lines)
-        send_notification(
-            title="code-exec ✗ Parse Error",
-            subtitle="Not Okay — Syntax Error",
-            message=f"Could not parse plan: {message[:120]}",
-            sound="Sosumi",
-            is_error=True,
+        self._watch_failure(
+            "Parse Error", "Detected plan in clipboard could not be parsed!", "Syntax error", message,
+            ("code-exec ✗ Parse Error", "Not Okay — Syntax Error", f"Could not parse plan: {message[:120]}"),
         )
 
     def completions_installed(self, shell: str, path: str) -> None:
@@ -264,6 +263,22 @@ class MessageMixin:
     def warn(self, message: str) -> None:
         c = self.palette
         self.note(c.paint(message, c.AMBER, bold=True), "warn")
+
+    _ERROR_HINTS = (
+        ("FUZZY_SYNTAX_ERROR", "Fuzzy replacement produced invalid syntax or unbalanced brackets. Use an exact SEARCH anchor to avoid boundary drift."),
+        ("SEARCH_TOO_BIG", "SEARCH block is too large (limit is 60 lines / 4000 chars). Use a smaller unique anchor."),
+        ("SEARCH_NOT_FOUND", "SEARCH block didn't match. Compare against the diff above and add unique lines."),
+        ("SEARCH_AMBIGUOUS", "SEARCH target matches multiple locations. Include more surrounding lines for uniqueness."),
+        ("STALE_RANGE", "EDIT_RANGE no longer matches current file lines. FETCH the latest range and rebuild the edit."),
+        ("STALE_FILE", "File content changed since validation or preview. FETCH current content and rebuild the plan."),
+        ("RECOVERY_SAVE_FAILED", "Recovery information could not be saved. Inspect current files and retained backups before retrying."),
+        ("CONFLICTING_OPERATIONS", "The plan performs contradictory operations on the same file. Separate or order your edits."),
+        ("FORBIDDEN_COMMAND", "Dangerous or destructive pattern in RUN command. Remove forbidden flags/patterns."),
+        ("FILE_PROTECTED", "Target is a sensitive file/key. Modify configuration files manually."),
+        ("MULTIPLE_PLANS", "Multiple plan blocks found. Provide a single plan block per response."),
+        ("UNKNOWN_COMMAND", "Unsupported command. Check the hint or run 'code-exec -h' for supported instructions."),
+        ("PATCH_FAILED", "Unified diff hunk could not be matched. Verify context lines or use EDIT."),
+    )
 
     MAX_ERROR_ROWS = 60
 

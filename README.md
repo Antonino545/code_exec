@@ -38,7 +38,7 @@ A deterministic, atomic local code executor and guardrailed runtime designed for
 #### macOS & Linux
 Run via `curl`:
 ```bash
-curl -fsSL [https://raw.githubusercontent.com/antonino54/code_exec/main/install.sh](https://raw.githubusercontent.com/antonino54/code_exec/main/install.sh) | bash
+curl -fsSL https://raw.githubusercontent.com/Antonino545/code_exec/main/install.sh | bash
 ```
 
 Or from a local clone of this repository:
@@ -49,7 +49,7 @@ Or from a local clone of this repository:
 #### Windows (PowerShell)
 Run via `irm`:
 ```powershell
-irm [https://raw.githubusercontent.com/antonino54/code_exec/main/install.ps1](https://raw.githubusercontent.com/antonino54/code_exec/main/install.ps1) | iex
+irm https://raw.githubusercontent.com/Antonino545/code_exec/main/install.ps1 | iex
 ```
 
 Or from a local clone:

@@ -3,6 +3,8 @@ code_exec_ui_prompts.py - Everything that waits for an answer from the user.
 """
 from __future__ import annotations
 
+from typing import Any
+
 import shutil
 import sys
 from pathlib import Path
@@ -166,30 +168,6 @@ class PromptMixin:
         except Exception:
             pass
 
-    def confirm(self, diff_text: str | None = None, on_view_tree=None) -> bool:
-        options = ["y/N"]
-        hints = []
-        if diff_text:
-            options.append("v")
-            hints.append("v: view diff")
-        if on_view_tree:
-            options.append("t")
-            hints.append("t: view tree")
-
-        hint_body = "/".join(options)
-        hint_extra = f" ({', '.join(hints)})" if hints else ""
-        prompt_str = f"Apply these changes? [{hint_body}]{hint_extra}"
-
-        while True:
-            answer = self.prompt_choice(prompt_str, default="n").lower()
-            if answer in {"v", "view"} and diff_text:
-                self.show_diff(diff_text)
-                continue
-            if answer in {"t", "tree"} and on_view_tree:
-                on_view_tree()
-                continue
-            return answer in {"y", "yes"}
-
     def approve(
         self,
         asks: list[tuple[str, str]],
@@ -282,11 +260,11 @@ class PromptMixin:
             self._line("Expected (SEARCH block):", c.SLATE),
         ]
         for np in needle_preview:
-            lines.append(self._line(f"  {np}", c.RED))
+            lines.append(self._line(f"  {sanitize(np)}", c.RED))
         lines.append(self._line(""))
         lines.append(self._line("Actual in file:", c.SLATE))
         for cp in cand_preview:
-            lines.append(self._line(f"  {cp}", c.GREEN))
+            lines.append(self._line(f"  {sanitize(cp)}", c.GREEN))
 
         lines.append(self._divider())
         lines.append(self._line("  [a] Accept match    [v] View full diff    [s] Skip    [q] Abort", c.WHITE))
@@ -334,7 +312,7 @@ class PromptMixin:
             pct = int(cand.similarity * 100)
             lines.append(self._line(f"  [{idx}] Lines {cand.start_line + 1}-{cand.end_line + 1} ({pct}% similarity)", c.CYAN, bold=True))
             if cand.preview:
-                lines.append(self._line(f"      {cand.preview}", c.SLATE))
+                lines.append(self._line(f"      {sanitize(cand.preview)}", c.SLATE))
 
         lines.append(self._divider())
         lines.append(self._line(f"  Select candidate [1-{min(len(candidates), 5)}] or [q] to Abort", c.WHITE))
