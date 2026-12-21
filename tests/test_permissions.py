@@ -154,10 +154,23 @@ class CliTests(ProjectCase):
 
     def test_always_saves_the_command(self):
         (self.root / "s.py").write_text("print('ok')\n")
+        # This test is about saved approvals; some Linux hosts forbid `unshare`.
+        unwrapped = patch("code_exec_fs.build_sandboxed_command", side_effect=lambda cmd, _: (cmd, None))
+        unwrapped.start()
+        self.addCleanup(unwrapped.stop)
         code, asked, _ = self.apply("RUN python3 s.py", answer="a")
         self.assertEqual((code, asked), (0, 1))
         self.assertEqual(settings.allowed_commands(self.root), {"python3 s.py"})
         self.assertEqual(self.apply("RUN python3 s.py")[:2], (0, 0))
+
+    def test_approved_allow_listed_command_runs_as_before(self):
+        """Without a sandbox auto mode asks, but must not add the network wrapper."""
+        with patch("code_exec_fs.sandbox_available", return_value=False), \
+                patch("code_exec.sandbox_available", return_value=False), \
+                patch("code_exec_fs.build_sandboxed_command", return_value=("true", None)) as build:
+            code, asked, _ = self.apply("RUN pytest", answer="y")
+        self.assertEqual((code, asked), (0, 1))
+        build.assert_called_once_with("pytest", False)
 
     def test_plan_cannot_write_the_settings(self):
         inside = self.root / "cfg"
