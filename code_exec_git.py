@@ -50,6 +50,8 @@ def generate_commit_prompt() -> tuple[str, int, Path | None]:
     dump_file = None
 
     if tokens > MAX_CLIPBOARD_TOKENS or len(prompt_body.encode("utf-8")) > MAX_CLIPBOARD_BYTES:
+        from code_exec_plan_export import ensure_git_exclude_entry
+        ensure_git_exclude_entry(_project_root(), "context")
         out_folder.mkdir(parents=True, exist_ok=True)
         dump_path = out_folder / "COMMIT_DIFF.md"
         dump_path.write_text(prompt_body, encoding="utf-8")

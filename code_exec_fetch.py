@@ -206,6 +206,8 @@ def handle_fetch_operations(fetch_ops: list[Operation]) -> tuple[str, int, int, 
     MAX_CLIPBOARD_TOKENS = 18000
     MAX_CLIPBOARD_BYTES = 75 * 1024
 
+    from code_exec_plan_export import ensure_git_exclude_entry
+    ensure_git_exclude_entry(_project_root(), "context")
     out_folder = _project_root() / "context"
     out_folder.mkdir(parents=True, exist_ok=True)
     dump_path = out_folder / "FETCHED_CONTEXT.md"
