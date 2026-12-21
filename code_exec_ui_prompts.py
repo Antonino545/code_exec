@@ -3,7 +3,12 @@ code_exec_ui_prompts.py - Everything that waits for an answer from the user.
 """
 from __future__ import annotations
 
+import shutil
+import sys
 from pathlib import Path
+
+import code_exec_ui_keys as keys
+from code_exec_ui_base import _DIV, _fit, sanitize
 
 
 class PromptMixin:
@@ -24,35 +29,127 @@ class PromptMixin:
             print()
             return default
 
-    def interactive_menu(self, root: Path) -> str:
-        c = self.palette
-        self.header(root)
+    # key, label, description, what typing the key means to the CLI dispatcher
+    MENU_PRIMARY = (("3", "Apply AI reply", "from your clipboard"),)
+    MENU_ACTIONS = (
+        ("1", "Copy project", "paste into your AI chat"),
+        ("2", "Copy instructions", "paste into your AI chat"),
+        ("4", "Preview only", "no files changed"),
+        ("5", "Undo", "revert the last plan"),
+        ("6", "Watch clipboard", "apply plans as you copy"),
+        ("7", "Commit message", "copy a diff prompt"),
+    )
+    MENU_MORE = (
+        ("m", "Mode", "change when you are asked"),
+        ("t", "Theme", "next colour theme"),
+        ("u", "Update", "install the latest version"),
+        ("d", "Docs", "open the online guide"),
+        ("h", "Help", "all commands and options"),
+        ("q", "Exit", ""),
+    )
+    _MENU_CODES = {"1": "b", "2": "3", "3": "1", "4": "2", "5": "6", "6": "w", "7": "7", "h": "4"}
 
-        def row(key: str, label: str, desc: str) -> str:
-            return f"  {c.paint(key, c.CORAL, bold=True)}  {c.paint(f'{label:<20}', c.WHITE, bold=True)}{c.paint(desc, c.SLATE)}"
-
-        lines = [
-            row("1", "Copy project", "paste into your AI chat"),
-            row("2", "Copy instructions", "paste into your AI chat"),
-            row("3", "Apply AI reply", "from your clipboard"),
-            self._divider(),
-            row("4", "Preview only", "no files changed"),
-            row("5", "Undo", "revert the last plan"),
-            row("6", "Watch clipboard", "apply plans as you copy"),
-            row("7", "Commit message", "copy a diff prompt"),
-            self._divider(),
-            row("h", "Help", "all commands and options"),
-            row("q", "Exit", ""),
-        ]
-        self.render_panel(title=self._title("Actions", "brand"), lines=lines)
-        print()
+    def clipboard_status(self) -> tuple[str, int]:
+        """("ready", operations) | ("empty", 0) | ("unknown", 0). Read only."""
         try:
-            choice = self.prompt_choice("Choose an option [1-7/h/q]", default="q").lower()
+            from code_exec_parser import extract_plan, get_clipboard, parse_operations
+
+            text = get_clipboard()
+        except Exception:
+            return "unknown", 0
+        try:
+            count = len(parse_operations(extract_plan(text))) if text.strip() else 0
+        except Exception:
+            count = 0
+        return ("ready", count) if count else ("empty", 0)
+
+    def _menu_row(self, key: str, label: str, desc: str, selected: bool, primary: bool = False) -> str:
+        c = self.palette
+        if key == "m":
+            label = f"Mode: {self.mode}"
+        pointer = c.paint("❯", c.CORAL, bold=True) if selected else " "
+        name = c.paint(f"{label:<20}", c.CORAL if selected or primary else c.WHITE, bold=True)
+        return f"{pointer} {c.paint(key, c.CORAL, bold=True)}  {name}{c.paint(desc, c.SLATE)}"
+
+    def menu_lines(self, current: str = "", clipboard: tuple[str, int] = ("unknown", 0)) -> list[str]:
+        state, count = clipboard
+        if state == "ready":
+            noun = "operation" if count == 1 else "operations"
+            status = self.status("ok", f"Plan on clipboard: {count} {noun}")
+        elif state == "empty":
+            status = self.status("plain", self.palette.paint("No plan on clipboard", self.palette.SLATE))
+        else:
+            status = self.status("plain", self.palette.paint("Clipboard not checked", self.palette.SLATE))
+
+        def rows(items, primary=False):
+            return [self._menu_row(k, l, d, k == current, primary) for k, l, d in items]
+
+        return (
+            [f"  {status}", self._divider()]
+            + rows(self.MENU_PRIMARY, primary=True)
+            + [self._divider()]
+            + rows(self.MENU_ACTIONS)
+            + [self._divider("More")]
+            + rows(self.MENU_MORE)
+        )
+
+    def _panel_lines(self, title: str, lines: list[str]) -> list[str]:
+        """A panel as single-height rows, so it can be redrawn in place."""
+        width = self._inner()
+        out = [self.panel_top(title)]
+        for line in lines:
+            if line.startswith(_DIV):
+                out.append(self.panel_divider(line[len(_DIV):]))
+            else:
+                out.append(self.panel_row(_fit(line, width)))
+        out.append(self.panel_bottom())
+        return out
+
+    def _select(self, values, default, render, shortcuts, cancel) -> str | None:
+        """Arrow-key selection, or None when the terminal cannot do it."""
+        if not keys.supported():
+            return None
+        rows = shutil.get_terminal_size((80, 24)).lines
+        if len(render(default)) >= rows:
+            return None  # too short to redraw in place
+        self.stop_searching()
+
+        def write(text: str) -> None:
+            sys.stdout.write(text)
+            sys.stdout.flush()
+
+        with keys.key_reader() as read:
+            return keys.select_value(values, default, render, read, write, shortcuts, cancel)
+
+    def interactive_menu(self, root: Path) -> str:
+        self.header(root)
+        clipboard = self.clipboard_status()
+        items = self.MENU_PRIMARY + self.MENU_ACTIONS + self.MENU_MORE
+        values = [key for key, _, _ in items]
+        title = self._title("Actions", "brand")
+        hints = self.glyphs("  " + self.key_hints([("↑↓", "move"), ("enter", "select"), (":", "type a command"), ("esc", "exit")]))
+
+        def render(current: str) -> list[str]:
+            return self._panel_lines(title, self.menu_lines(current, clipboard)) + [_fit(hints, self._width())]
+
+        shortcuts = {key: key for key in values}
+        # Textual shortcuts that are a single letter keep working as one key press.
+        shortcuts.update({key: key for key in ("w", "b", "c")})
+        shortcuts[":"] = ":"
+        try:
+            default = "3" if clipboard[0] == "ready" else "1"
+            choice = self._select(values, default, render, shortcuts, cancel="q")
+            if choice is None:
+                self.render_panel(title=title, lines=self.menu_lines(clipboard=clipboard))
+                print()
+                choice = self.prompt_choice("Choose an option [1-7/m/h/q]", default="q").lower()
+            elif choice == ":":
+                choice = self.prompt_choice("Command:", default="q").lower()
         except (EOFError, KeyboardInterrupt):
             print()
             return "q"
         # Menu numbers -> action codes understood by the CLI dispatcher.
-        return {"1": "b", "2": "3", "3": "1", "4": "2", "5": "6", "6": "w", "7": "7", "h": "4"}.get(choice, choice)
+        return self._MENU_CODES.get(choice, choice)
 
     def open_web_guide(self) -> None:
         import webbrowser
@@ -92,6 +189,65 @@ class PromptMixin:
                 on_view_tree()
                 continue
             return answer in {"y", "yes"}
+
+    def approve(
+        self,
+        asks: list[tuple[str, str]],
+        rememberable: list[str],
+        diff_text: str | None = None,
+        on_view_tree=None,
+    ) -> str:
+        """The one approval screen. Returns "yes", "always" or "no"."""
+        c = self.palette
+        if asks:
+            lines = []
+            for what, why in asks:
+                lines.append(self._line(sanitize(what).replace("\n", " "), c.WHITE, bold=True))
+                lines.append(self._line(f"  {why}", c.SLATE))
+            self._card("Needs your approval", "warn", lines)
+
+        options = [("y", "Yes, apply")]
+        if rememberable:
+            options.append(("a", "Yes, don't ask again for unrecognised commands here"))
+        if diff_text:
+            options.append(("d", "View diff"))
+        if on_view_tree:
+            options.append(("t", "View tree"))
+        options.append(("n", "No, go back"))
+        values = [key for key, _ in options]
+
+        def render(current: str) -> list[str]:
+            width = self._width()
+            rows = [_fit(f"  {c.paint('Apply these changes?', c.WHITE, bold=True)}", width)]
+            for key, label in options:
+                chosen = key == current
+                pointer = c.paint("❯", c.CORAL, bold=True) if chosen else " "
+                text = c.paint(label, c.CORAL if chosen else c.WHITE, bold=chosen)
+                rows.append(_fit(f"  {pointer} {c.paint(key, c.CORAL, bold=True)}  {text}", width))
+            rows.append(_fit("  " + self.key_hints([("↑↓", "move"), ("enter", "select"), ("esc", "cancel")]), width))
+            return [self.glyphs(row) for row in rows]
+
+        shortcuts = {key: key for key in values}
+        shortcuts["v"] = "d"
+        current = "n"  # Enter alone never applies
+        while True:
+            answer = self._select(values, current, render, shortcuts, cancel="n")
+            if answer is None:  # typed prompt
+                print(self.glyphs("  " + "  ".join(
+                    c.paint(f"[{key.upper() if key == 'n' else key}] {label}", c.SLATE) for key, label in options
+                )))
+                answer = self.prompt_choice("Apply these changes?", default="n").lower()
+            if answer in {"d", "diff", "v", "view"} and diff_text:
+                self.show_diff(diff_text)
+                current = "d"
+                continue
+            if answer in {"t", "tree"} and on_view_tree:
+                on_view_tree()
+                current = "t"
+                continue
+            if answer in {"a", "always"} and rememberable:
+                return "always"
+            return "yes" if answer in {"y", "yes"} else "no"
 
     def resolve_fuzzy_match(
         self,

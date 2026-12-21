@@ -51,6 +51,8 @@ from code_exec_types import (
 # Re-export sandbox and validation
 from code_exec_sandbox import (
     build_sandboxed_command,
+    build_strict_command,
+    sandbox_available,
     validate_run_command,
 )
 
@@ -207,7 +209,8 @@ def _save_recovery(fs: RealFS, *, recovery_required: bool = False) -> tuple[bool
     return True, f"Recovery manifest saved at {fs.backup_dir / 'manifest.json'}. Use code-exec undo to restore journaled file changes."
 
 
-def apply_plan(operations: list[Operation], timeout: int, no_commit: bool = False, auto_commit: bool = False, dry_run: bool = False, match_cache: dict | None = None, verify_cmd: str | None = None) -> int:
+def apply_plan(operations: list[Operation], timeout: int, no_commit: bool = False, auto_commit: bool = False, dry_run: bool = False, match_cache: dict | None = None, verify_cmd: str | None = None,
+               mode: str = "ask", approved: frozenset = frozenset(), remembered: frozenset = frozenset()) -> int:
     AUDIT_FUZZY_RESOLUTIONS.clear()
     fetch_ops = [op for op in operations if op.command == "FETCH"]
     exec_ops = [op for op in operations if op.command not in {"COMMIT", "FETCH"}]
@@ -221,7 +224,7 @@ def apply_plan(operations: list[Operation], timeout: int, no_commit: bool = Fals
         if not exec_ops:
             return 0
 
-    fs = VirtualFS() if dry_run else RealFS(timeout)
+    fs = VirtualFS() if dry_run else RealFS(timeout, mode, approved, remembered)
     if hasattr(signal, "SIGTERM"):
         try:
             signal.signal(signal.SIGTERM, _raise_interrupt)
@@ -319,16 +322,22 @@ def apply_plan(operations: list[Operation], timeout: int, no_commit: bool = Fals
     ui.done()
     if AUDIT_FUZZY_RESOLUTIONS:
         ui.fuzzy_audit_summary(AUDIT_FUZZY_RESOLUTIONS)
+    if mode == "auto":
+        ui.auto_summary(len(set(modified_paths)), fs.auto_ran)
 
     # Post-apply verification hook (--verify)
     if verify_cmd:
         actual_verify_cmd = detect_verification_command() if verify_cmd == "auto" else verify_cmd
         if actual_verify_cmd:
-            print(ui.palette.paint(f"\n  🔍 Running post-apply verification: {actual_verify_cmd} ...", ui.palette.CYAN, bold=True))
+            ui.note(f"Running post-apply verification: {actual_verify_cmd}", "run")
             try:
+                run_cmd, run_env = actual_verify_cmd, None
+                if mode == "auto" and sandbox_available(_project_root()):
+                    run_cmd, run_env = build_strict_command(actual_verify_cmd, _project_root())
                 with ui.running(f"Verifying with {actual_verify_cmd}"):
                     res = subprocess.run(
-                        actual_verify_cmd,
+                        run_cmd,
+                        env=run_env,
                         shell=True,
                         cwd=str(_project_root()),
                         stdout=subprocess.PIPE,
@@ -341,10 +350,10 @@ def apply_plan(operations: list[Operation], timeout: int, no_commit: bool = Fals
                     print(res.stdout)
                     unique_modified = list(dict.fromkeys(modified_paths))
                     copy_verification_error_to_clipboard(actual_verify_cmd, res.returncode, res.stdout, unique_modified, recovery_details=recovery_details)
-                    print(ui.palette.paint("  📋 Verification error and fix prompt copied to clipboard!\n", ui.palette.AMBER, bold=True))
+                    ui.note("Verification error and fix prompt copied to clipboard!", "warn")
                     return res.returncode
                 else:
-                    print(ui.palette.paint("  ✓ Verification passed cleanly!\n", ui.palette.GREEN, bold=True))
+                    ui.note("Verification passed cleanly!", "ok")
             except subprocess.TimeoutExpired:
                 message = f"Verification timed out after {timeout or 60} seconds."
                 ui.error(message)

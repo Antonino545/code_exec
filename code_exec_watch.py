@@ -20,6 +20,9 @@ from code_exec_parser import (
     parse_operations,
 )
 from code_exec_types import OpError
+from code_exec_policy import assess, file_risk, has_git_hooks
+from code_exec_sandbox import sandbox_available
+from code_exec_settings import allowed_commands, remember_commands
 
 
 def _clip_hash(text: str) -> str:
@@ -88,7 +91,7 @@ def watch_clipboard(
             time.sleep(poll_interval)
             current_clip = get_clipboard()
         except KeyboardInterrupt:
-            print(ui.palette.paint("\n\n  Exited watch mode (Ctrl+C).\n", ui.palette.SLATE))
+            ui.note("Exited watch mode (Ctrl+C).", "info")
             return 0
         except Exception:
             continue
@@ -167,10 +170,15 @@ def watch_clipboard(
             ui.warn(f"Plan validation failed: {err_msg}\n  Fix the issue or regenerate plan from AI.")
             if getattr(args, "notify", True) and hasattr(ui, "watch_validation_error"):
                 ui.watch_validation_error(err_msg)
-            print(ui.palette.paint("\n  👀 Continuing to watch clipboard...\n", ui.palette.SLATE))
+            ui.note("Continuing to watch clipboard...", "info")
             continue
 
-        ui.show_plan(operations, reason, deferred)
+        needs = None
+        if getattr(args, "mode_resolved", "ask") == "auto":
+            sandbox_ok = sandbox_available(root)
+            remembered = allowed_commands(root)
+            needs = assess(operations, root, "auto", remembered, sandbox_ok)
+        ui.show_plan(operations, reason, deferred, assessment=needs)
         try:
             try:
                 diff_text = generate_diff_fn(operations, _match_cache=match_cache)
@@ -187,17 +195,50 @@ def watch_clipboard(
         if getattr(args, "diff", False):
             ui.show_diff(diff_text)
 
-        # Auto-apply if --yes is set
-        if getattr(args, "yes", False):
+        mode = getattr(args, "mode_resolved", "ask")
+        if mode == "plan":
+            ui.note("plan mode: preview only. Resuming watch...", "info")
+            continue
+
+        auto_args: dict = {}
+        approved: frozenset = frozenset()
+        unattended = getattr(args, "yes", False)
+        if mode == "auto":
+            if getattr(args, "verify", None) and not sandbox_ok:
+                needs.asks.append(("--verify", "runs project code and no sandbox is available"))
+            if needs.asks and not unattended:
+                try:
+                    answer = ui.approve(
+                        needs.asks, needs.rememberable, diff_text=diff_text,
+                        on_view_tree=lambda: ui.show_tree(operations),
+                    )
+                except (KeyboardInterrupt, EOFError):
+                    ui.note("Exited watch mode.", "info")
+                    return 0
+                if answer == "no":
+                    ui.note("Skipped plan. Resuming watch...", "info")
+                    continue
+                approved = frozenset(needs.commands)
+                if answer == "always":
+                    remember_commands(root, needs.rememberable)
+            auto_args = {"mode": mode, "approved": approved, "remembered": remembered}
+            safe_commit = not any(op.command != "RUN" and file_risk(op, root) for op in operations)
+            auto_commit = unattended or (safe_commit and not has_git_hooks(root))
+        else:
+            auto_commit = True
+
+        # Apply straight away with --yes, or in auto mode once anything risky is approved
+        if unattended or mode == "auto":
             try:
                 ret = apply_plan_fn(
                     operations,
                     args.timeout,
                     no_commit=args.no_commit,
-                    auto_commit=True,
+                    auto_commit=auto_commit,
                     dry_run=args.dry_run,
                     match_cache=match_cache,
                     verify_cmd=getattr(args, "verify", None),
+                    **auto_args,
                 )
             except Exception as exc:
                 ret = 1
@@ -207,7 +248,7 @@ def watch_clipboard(
                 if getattr(args, "notify", True) and hasattr(ui, "watch_plan_ok"):
                     ui.watch_plan_ok(len(operations), unique_files, auto=True)
                 else:
-                    print(ui.palette.paint("\n  ✓ Plan applied automatically (--yes). Resuming watch...\n", ui.palette.GREEN, bold=True))
+                    ui.note("Plan applied automatically. Resuming watch...", "ok")
             else:
                 if getattr(args, "notify", True) and hasattr(ui, "watch_plan_error"):
                     ui.watch_plan_error("Plan application or verification failed. Diagnostic copied to clipboard.")
@@ -221,7 +262,7 @@ def watch_clipboard(
                     default="y",
                 ).lower().strip()
             except (KeyboardInterrupt, EOFError):
-                print(ui.palette.paint("\n\n  Exited watch mode.\n", ui.palette.SLATE))
+                ui.note("Exited watch mode.", "info")
                 return 0
 
             if choice in {"y", "yes"}:
@@ -243,20 +284,20 @@ def watch_clipboard(
                     if getattr(args, "notify", True) and hasattr(ui, "watch_plan_ok"):
                         ui.watch_plan_ok(len(operations), unique_files, auto=False)
                     else:
-                        print(ui.palette.paint("\n  ✓ Resuming watch... Copy another AI reply to apply.\n", ui.palette.SLATE))
+                        ui.note("Resuming watch... Copy another AI reply to apply.", "info")
                 else:
                     if getattr(args, "notify", True) and hasattr(ui, "watch_plan_error"):
                         ui.watch_plan_error("Plan application or verification failed. See clipboard diagnostic for the recovery outcome.")
                 break
             elif choice in {"n", "no", "skip"}:
-                print(ui.palette.paint("\n  Skipped plan. Resuming watch...\n", ui.palette.SLATE))
+                ui.note("Skipped plan. Resuming watch...", "info")
                 break
             elif choice in {"d", "diff"}:
                 ui.show_diff(diff_text)
             elif choice in {"t", "tree"}:
                 ui.show_tree(operations)
             elif choice in {"q", "quit", "exit"}:
-                print(ui.palette.paint("\n  Exited watch mode.\n", ui.palette.SLATE))
+                ui.note("Exited watch mode.", "info")
                 return 0
             else:
                 ui.warn(f"Unknown choice '{choice}'. Enter 'y', 'n', 'd', 't', or 'q'.")

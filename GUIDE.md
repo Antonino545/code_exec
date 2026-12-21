@@ -54,7 +54,26 @@ Before touching any files on disk, `code-exec` executes several layers of safegu
 
 Read the **recovery outcome** in the clipboard diagnostic before asking the AI to retry. With no changes or a complete rollback, rebuild the full intended plan. With retained changes, FETCH current files and resume only unfinished work. With incomplete rollback, recover before another executable plan. `STALE_FILE` means content changed since validation or preview: FETCH current content and rebuild the plan.
 
-Direct test/check commands such as `pytest` and `ruff check` run automatically. Installs, npm/pnpm/yarn scripts (including `npm test`), custom commands, and shell syntax require interactive terminal approval. `--yes` skips plan confirmation only; it does not approve these RUN commands.
+### Permission modes
+
+| Mode | When you are asked |
+|---|---|
+| `auto` (default) | Only for risky operations |
+| `ask` | Once for every plan |
+| `plan` | Never: preview only, nothing changes |
+
+Set a mode with `code-exec mode <name>` (saved), `--mode <name>` (one run) or `CODE_EXEC_MODE`. Without a terminal, the default is not enough to apply a plan: pass `--yes` or choose `auto` explicitly.
+
+In `auto` mode:
+
+- **Runs without asking:** file changes that `code-exec undo` can restore, and recognised tests, linters and builds.
+- **Asks:** network and package installs, commands that delete, move or rewrite files, git changes, unrecognised commands, shell syntax, folder deletes, and edits to files tools run automatically (`.husky/`, `.envrc`, `.code-exec-verify`, ...).
+- **Commits** the plan's `COMMIT` on its own, unless the repository has git hooks. It never pushes.
+- **Watch mode** applies safe changes from any plan you copy, so use `--mode ask` if you copy plans you have not read.
+
+Commands that run without asking are sandboxed: no network, writes only to the project and temp folders, no access to credential folders such as `~/.ssh`. This needs `sandbox-exec` (macOS) or `bwrap` (Linux); without it, and on Windows, they ask. A sandboxed command can still change files inside the project, and `undo` does not reverse that.
+
+Forbidden commands and protected files stay blocked in every mode. "Don't ask again" is offered only for unrecognised commands, is saved per project in `~/.config/code_exec/settings.json`, and matches the exact command line. `--yes` skips plan confirmation only; it does not approve risky `RUN` commands.
 
 ---
 
@@ -131,7 +150,7 @@ COMMAND path [<<< content >>>]
 - `FETCH path` or `FETCH path:start-end` or `FETCH path:symbol` : Request full file, line range, or function/class from the repository. Batch all FETCH commands in ONE block.
 - `MOVE src -> dst` / `COPY src -> dst` / `RENAME src -> dst`
 - `MKDIR path` / `TOUCH path` / `CHMOD path +x`
-- `RUN cmd` : Direct test/check tools (`pytest`, `python3 -m unittest`, `cargo test`, `ruff check`) run automatically. Installs, npm/pnpm/yarn scripts, custom commands, and shell syntax require interactive terminal approval, even with `--yes`.
+- `RUN cmd` : What runs without asking depends on the permission mode. Risky commands require approval, even with `--yes`.
 - `COMMIT type(scope): message` : Optional Git commit (must be the final line).
 
 ### EDIT Block Format (Always use verbatim code)

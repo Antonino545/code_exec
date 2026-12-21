@@ -56,6 +56,9 @@ py-modules = [
     "code_exec_extract",
     "code_exec_similarity",
     "code_exec_patch",
+    "code_exec_policy",
+    "code_exec_settings",
+    "code_exec_ui_keys",
 ]
 
 [tool.setuptools.package-data]
