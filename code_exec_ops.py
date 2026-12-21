@@ -13,6 +13,13 @@ from code_exec_matcher import _adjust_indentation, _get_leading_indent, apply_un
 from code_exec_fs import VirtualFS, newline_style, rel, safe_path, with_newlines
 from code_exec_fuzzy_review import AUDIT_FUZZY_RESOLUTIONS, validate_fuzzy_replacement_safety
 from code_exec_errors import MAX_ATTACH_CHARS
+from code_exec_symbols import replace_symbol
+from code_exec_guards import (
+    reject_already_applied,
+    reject_duplicated_tail,
+    reject_placeholders,
+    strip_line_numbers,
+)
 from code_exec_host import _project_root
 
 
@@ -73,7 +80,7 @@ def _cached_match(op: Operation, doc: str, needle: str, label: str, cache: dict 
 
 def _remember_original(op: Operation, fs) -> None:
     """Keeps each file as it was before the plan first edits it."""
-    if op.command not in {"EDIT", "EDIT_RANGE", "REPLACE_ALL", "INSERT_BEFORE", "INSERT_AFTER",
+    if op.command not in {"EDIT", "EDIT_RANGE", "REPLACE_SYMBOL", "REPLACE_ALL", "INSERT_BEFORE", "INSERT_AFTER",
                           "APPEND", "PREPEND", "PATCH"}:
         return
     path = safe_path(op.args[0])
@@ -110,6 +117,16 @@ def execute(op: Operation, fs, _match_cache: dict | None = None) -> str | None:
         fs.write(path, new_doc)
         return f"Patched {args[0]} ({count} hunk{'s' if count != 1 else ''})"
 
+    if command == "REPLACE_SYMBOL":
+        path = safe_path(args[0])
+        if not fs.is_file(path):
+            raise OpError(f"ERR|FILE_NOT_FOUND|{args[0]}")
+        doc = fs.read(path)
+        reject_placeholders(args[0], doc, op.data)
+        new_doc, start, end = replace_symbol(args[0], doc, args[1], op.data)
+        fs.write(path, new_doc)
+        return f"Replaced {args[1]} (lines {start}-{end}) in {args[0]}"
+
     if command == "EDIT_RANGE":
         path = safe_path(args[0])
         if not fs.is_file(path):
@@ -124,7 +141,8 @@ def execute(op: Operation, fs, _match_cache: dict | None = None) -> str | None:
                 f"ERR|STALE_RANGE|{args[0]}|lines {start}-{end} are outside the current "
                 f"file range (1-{len(lines)}); FETCH the current file and rebuild this edit"
             )
-        expected = op.data.replace("\r\n", "\n").replace("\r", "\n")
+        data, extra = strip_line_numbers(args[0], doc, op.data, op.extra)
+        expected = data.replace("\r\n", "\n").replace("\r", "\n")
         # Prefer the numbering the AI saw: in repeated code the stated lines can also
         # match by coincidence after an earlier operation moved them.
         moved = _shifted_range(original, lines, start, end, expected) if original not in (None, doc) else None
@@ -138,8 +156,10 @@ def execute(op: Operation, fs, _match_cache: dict | None = None) -> str | None:
                 + _stale_range_hint(args[0], lines, start, end, expected)
             )
         newline = newline_style(doc)
-        replacement = op.extra.replace("\r\n", "\n").replace("\r", "\n")
+        replacement = extra.replace("\r\n", "\n").replace("\r", "\n")
         replacement_lines = replacement.splitlines() if replacement else []
+        reject_placeholders(args[0], doc, replacement)
+        reject_duplicated_tail(args[0], actual, replacement, "\n".join(lines[end:]))
         updated = lines[:start - 1] + replacement_lines + lines[end:]
         new_doc = newline.join(updated)
         if doc.endswith(("\n", "\r")) and updated:
@@ -156,14 +176,26 @@ def execute(op: Operation, fs, _match_cache: dict | None = None) -> str | None:
         newline = newline_style(doc)
 
         if command == "EDIT":
-            match = _cached_match(op, doc, with_newlines(op.data, newline), "SEARCH", _match_cache)
-            replacement = with_newlines(op.extra, newline)
+            data, extra = strip_line_numbers(args[0], doc, op.data, op.extra)
+            replacement = with_newlines(extra, newline)
+            try:
+                match = _cached_match(op, doc, with_newlines(data, newline), "SEARCH", _match_cache)
+            except OpError as exc:
+                if "_NOT_FOUND" in str(exc) or "_FUZZY_REJECTED" in str(exc):
+                    reject_already_applied(args[0], doc, data, replacement)
+                raise
 
             # Auto-align indentation if matching occurred under indentation drift
             if match.fuzzy and match.line_range is not None:
-                replacement = _adjust_indentation(doc, match.line_range, op.data, replacement, newline)
+                replacement = _adjust_indentation(doc, match.line_range, data, replacement, newline)
 
-            new = doc[: match.start] + replacement + doc[match.end :]
+            reject_placeholders(args[0], doc, replacement)
+            matched = doc[match.start : match.end]
+            rest = doc[match.end :]
+            if not rest or rest[0] in "\r\n" or matched.endswith("\n"):
+                reject_duplicated_tail(args[0], matched, replacement, rest)
+
+            new = doc[: match.start] + replacement + rest
             if match.fuzzy:
                 validate_fuzzy_replacement_safety(args[0], doc, new, match)
                 if not isinstance(fs, VirtualFS):
@@ -172,8 +204,9 @@ def execute(op: Operation, fs, _match_cache: dict | None = None) -> str | None:
             done = "Edited"
 
         elif command in {"INSERT_BEFORE", "INSERT_AFTER"}:
-            match = _cached_match(op, doc, with_newlines(op.data, newline), "MARKER", _match_cache)
-            content = with_newlines(op.extra, newline)
+            data, extra = strip_line_numbers(args[0], doc, op.data, op.extra)
+            match = _cached_match(op, doc, with_newlines(data, newline), "MARKER", _match_cache)
+            content = with_newlines(extra, newline)
 
             if match.fuzzy and match.line_range is not None:
                 doc_lines = doc.split("\n")
@@ -230,6 +263,7 @@ def execute(op: Operation, fs, _match_cache: dict | None = None) -> str | None:
         # Use the smart multi-tier matcher so trailing-whitespace / indent drift is tolerated
         spans = find_all(doc, search, args[0])  # returns spans in reverse (right-to-left) order
         count = len(spans)
+        reject_placeholders(args[0], doc, replace)
         new = doc
         for start, end in spans:
             new = new[:start] + replace + new[end:]

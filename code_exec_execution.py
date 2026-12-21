@@ -21,6 +21,7 @@ import traceback
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
+from code_exec_guards import check_python_syntax
 from code_exec_ui import ui
 # Re-exported so existing callers keep importing these from here.
 from code_exec_fetch import _find_symbol_range, handle_fetch_operations
@@ -243,6 +244,7 @@ def apply_plan(operations: list[Operation], timeout: int, no_commit: bool = Fals
             step += 1
             try:
                 if op.command == "RUN":
+                    check_python_syntax(fs)
                     buf = io.StringIO()
                     orig_stdout = sys.stdout
 
@@ -274,7 +276,7 @@ def apply_plan(operations: list[Operation], timeout: int, no_commit: bool = Fals
                 ) from None
             if message:
                 ui.step_done(step, len(exec_ops), message)
-                if op.command in {"CREATE", "EDIT", "EDIT_RANGE", "DELETE", "APPEND", "PREPEND", "INSERT_BEFORE", "INSERT_AFTER", "REPLACE_ALL", "TOUCH", "CHMOD", "PATCH", "MKDIR"}:
+                if op.command in {"CREATE", "EDIT", "EDIT_RANGE", "REPLACE_SYMBOL", "DELETE", "APPEND", "PREPEND", "INSERT_BEFORE", "INSERT_AFTER", "REPLACE_ALL", "TOUCH", "CHMOD", "PATCH", "MKDIR"}:
                     modified_paths.append(op.args[0])
                 elif op.command in {"MOVE", "COPY", "RENAME"}:
                     src_arg = op.args[0]
@@ -282,6 +284,7 @@ def apply_plan(operations: list[Operation], timeout: int, no_commit: bool = Fals
                         modified_paths.append(src_arg)
                     modified_paths.append(op.args[1])
 
+        check_python_syntax(fs)
     except CommandFailed as exc:
         saved, details = _save_recovery(fs)
         state = "retained" if fs.journal else "no_changes"
