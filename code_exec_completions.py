@@ -22,6 +22,7 @@ ACTIONS = [
     ("commit", "Copy git diff prompt to clipboard for AI commit generation"),
     ("theme", "Switch or inspect active terminal color theme"),
     ("themes", "List all available terminal color themes"),
+    ("mode", "Show or set the permission mode (auto, ask, plan)"),
     ("fetch", "Fetch and copy specific lines from a file to clipboard"),
     ("update", "Check and update code-exec to latest version from GitHub"),
     ("check", "Validate and check plan syntax without filesystem changes"),

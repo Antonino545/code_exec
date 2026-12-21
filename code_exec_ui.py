@@ -29,6 +29,7 @@ from code_exec_ui_base import (
     TerminalPalette,
     _fit,
     _vlen,
+    sanitize,
 )
 from code_exec_ui_messages import MessageMixin
 from code_exec_ui_notify import play_system_sound, send_notification  # noqa: F401
@@ -47,8 +48,49 @@ class _TreeNode:
         self.children: dict[str, _TreeNode] = {}
 
 
+# Plain stand-ins for the spinner frames on terminals without Unicode.
+_SPINNER_ASCII = str.maketrans("⠋⠙⠹⠸⠼⠴⠦⠧⠇⠏█░…", "|/-\\|/-\\|/#-~")
+
+
+class _Status:
+    """A stoppable spinner: the matcher may need to clear it to ask a question."""
+
+    def __init__(self, ui_inst, label: str):
+        self.ui = ui_inst
+        self.label = label
+        self._context = None
+
+    def start(self):
+        self._context = self.ui._animated(self.label, 0.18)
+        self._context.__enter__()
+        return self
+
+    def stop(self) -> None:
+        context, self._context = self._context, None
+        if context is not None:
+            context.__exit__(None, None, None)
+
+    def __enter__(self):
+        self.ui._active_search = self
+        return self.start()
+
+    def __exit__(self, exc_type, exc_val, exc_tb):
+        self.stop()
+        if getattr(self.ui, "_active_search", None) is self:
+            self.ui._active_search = None
+
+
 class TerminalUI(PromptMixin, MessageMixin, PanelMixin):
     """Claude Code inspired TUI with responsive boxed cards and status panels."""
+
+    VERSION = "v1.3"
+    mode = "ask"      # permission mode shown in the header and plan
+    _steps: list = []  # operations of the plan on screen, for the progress view
+    MODE_HELP = {
+        "auto": "safe changes apply without asking",
+        "ask": "asks before applying",
+        "plan": "preview only, nothing changes",
+    }
 
     MAX_COLS = 100    # standard panel width cap
     WIDE_COLS = 240   # diffs / diagnostics: use the whole terminal
@@ -91,9 +133,9 @@ class TerminalUI(PromptMixin, MessageMixin, PanelMixin):
     def _op_parts(self, op: Operation) -> tuple[str, str, int, int]:
         """Return (target, stat, added_lines, removed_lines) for one operation."""
         c = self.palette
-        cmd, args = op.command, op.args
+        cmd, args = op.command, [sanitize(a).replace("\n", " ⏎ ") for a in op.args]
         add = rem = 0
-        target = str(args[0]) if args else ""
+        target = args[0] if args else ""
 
         if cmd in {"MOVE", "COPY", "RENAME"}:
             return f"{args[0]} {c.paint('→', c.SLATE)} {args[1]}", "", 0, 0
@@ -124,7 +166,7 @@ class TerminalUI(PromptMixin, MessageMixin, PanelMixin):
         elif cmd in {"APPEND", "PREPEND"}:
             add = self._line_count(op.data)
         elif cmd == "RUN":
-            target = " ".join(str(a) for a in args)
+            target = " ".join(args)
 
         stat: list[str] = []
         if add:
@@ -144,45 +186,91 @@ class TerminalUI(PromptMixin, MessageMixin, PanelMixin):
         operations: list[Operation],
         deferred_reason: str | None = None,
         deferred_count: int = 0,
+        assessment=None,
     ) -> None:
+        """
+        Review panel: file operations grouped by file, then commands.
+
+        `assessment` is the permission policy's result. It is only displayed;
+        without it no verdict is shown.
+        """
         c = self.palette
         total = len(operations)
-        inner_w = self._width() - 4
         nw = len(str(total))
-        parts = [self._op_parts(op) for op in operations]
+        self._steps = [op for op in operations if op.command != "COMMIT"]
+        asks = dict(assessment.asks) if assessment is not None else {}
 
-        # Column layout: gutter(2) index(nw) gap(2) badge(9) gap(1) target  gap(2) stat
-        stat_w = max((_vlen(p[1]) for p in parts), default=0)
-        cap = max(20, inner_w - (2 + nw + 2 + 9 + 1) - (stat_w + 2 if stat_w else 0))
-        target_w = min(max((_vlen(p[0]) for p in parts), default=0), cap)
-
-        lines = [""]
-        files: set[str] = set()
+        groups: dict[str, list] = {}
+        commands: list = []
         total_add = total_rem = 0
-        for idx, (op, (target, stat, add, rem)) in enumerate(zip(operations, parts), 1):
-            target = _fit(target, target_w)
-            pad = " " * (target_w - _vlen(target))
-            num = c.paint(f"{idx:>{nw}}", c.SLATE)
-            lines.append(f"  {num}  {self._badge(op.command)} {target}{pad}  {stat}".rstrip())
-            if op.command not in {"RUN", "COMMIT"} and op.args:
-                files.add(str(op.args[0]))
+        for idx, op in enumerate(operations, 1):
+            target, stat, add, rem = self._op_parts(op)
             total_add += add
             total_rem += rem
+            if op.command in {"RUN", "COMMIT"} or not op.args:
+                commands.append((idx, op, target, stat))
+                continue
+            moved = op.command in {"MOVE", "COPY", "RENAME"}
+            path = sanitize(op.args[1] if moved else op.args[0])
+            groups.setdefault(path, []).append((idx, op, target, stat, add, rem))
 
-        lines.append("")
-        if deferred_count:
-            lines.append(self._line(f"▲ {deferred_count} op(s) after {deferred_reason} verified at runtime", c.AMBER))
-            lines.append("")
-        if files:
-            summary = [c.paint(f"{len(files)} file{'s' if len(files) != 1 else ''}", c.SLATE)]
-            if total_add:
-                summary.append(c.paint(f"+{total_add}", c.GREEN))
-            if total_rem:
-                summary.append(c.paint(f"−{total_rem}", c.RED))
-            lines += [self._divider(), self._line("  ".join(summary))]
+        def stats(add: int, rem: int) -> str:
+            parts = [c.paint(f"+{add}", c.GREEN)] if add else []
+            if rem:
+                parts.append(c.paint(f"−{rem}", c.RED))
+            return " ".join(parts)
+
+        def row(idx: int, op, text: str, stat: str, indent: str = "") -> str:
+            number = c.paint(f"{idx:>{nw}}", c.SLATE)
+            head = f" {indent}{number} {self._badge(op.command)} "
+            tail = f"  {stat}" if stat else ""
+            room = max(10, self._inner() - _vlen(head) - _vlen(tail))
+            return f"{head}{_fit(text, room)}{tail}"
+
+        def verdict(op) -> list[str]:
+            why = asks.get(f"{op.command} {op.args[0]}") if op.args else None
+            pad = " " * (nw + 3)
+            if why:
+                return [f"{pad}{c.paint('▲ needs approval', c.AMBER, bold=True)} {c.paint('· ' + why, c.SLATE)}"]
+            if assessment is not None and op.command == "RUN":
+                return [f"{pad}{c.paint('✓ no approval needed', c.GREEN)}"]
+            return []
 
         noun = "operation" if total == 1 else "operations"
-        self.render_panel(title=self._title(f"Plan · {total} {noun}", "brand"), lines=lines)
+        summary = [c.paint(f"{total} {noun}", c.WHITE, bold=True)]
+        if groups:
+            summary.append(c.paint(f"{len(groups)} file{'s' if len(groups) != 1 else ''}", c.WHITE))
+        if total_add or total_rem:
+            summary.append(stats(total_add, total_rem))
+        lines = [self._line(c.paint(" · ", c.SLATE).join(summary))]
+
+        if groups:
+            lines.append(self._divider("Files"))
+        for path, entries in groups.items():
+            if len(entries) == 1:
+                idx, op, target, stat = entries[0][:4]
+                lines.append(row(idx, op, target, stat))
+                lines += verdict(op)
+                continue
+            count = c.paint(f"{len(entries)} changes", c.SLATE)
+            totals = stats(sum(e[4] for e in entries), sum(e[5] for e in entries))
+            lines.append(self._line(f"{c.paint(path, c.WHITE, bold=True)}  {count}  {totals}".rstrip()))
+            for idx, op, target, stat, _, _ in entries:
+                detail = target[len(path):].strip() if target.startswith(path) else target
+                lines.append(row(idx, op, c.paint(detail, c.SLATE), stat, indent="  "))
+                lines += verdict(op)
+
+        if commands:
+            lines.append(self._divider("Commands"))
+            for idx, op, target, stat in commands:
+                lines.append(row(idx, op, target, stat))
+                lines += verdict(op)
+
+        if deferred_count:
+            lines.append(self._divider("Deferred"))
+            lines.append(self._line(f"▲ {deferred_count} op(s) after {deferred_reason} verified at runtime", c.AMBER))
+
+        self.render_panel(title=self._title(f"Plan · {total} {noun} · {self.mode} mode", "brand"), lines=lines)
         print()
 
     # ------------------------------------------------------------------ #
@@ -195,7 +283,7 @@ class TerminalUI(PromptMixin, MessageMixin, PanelMixin):
 
         def row(label: str, args: str, color: str, note: str = "", bold: bool = False) -> None:
             # Pad the plain label first, then colour it, so columns align with or without ANSI.
-            gap = " " * max(1, 24 - len(label))
+            gap = " " * max(1, min(24, self._inner() // 3) - len(label))
             text = f"{c.paint(label, color, bold=bold)}{gap}{c.paint(args, c.SLATE)}"
             lines.append(self._line(f"{text} {note}" if note else text))
 
@@ -205,11 +293,12 @@ class TerminalUI(PromptMixin, MessageMixin, PanelMixin):
         lines.append(self._line(f"{c.paint('3.', c.CORAL, bold=True)} {c.paint('code-exec apply', c.GREEN)}   after copying the AI's reply"))
 
         lines.append(self._divider("Commands"))
-        row("code-exec", "Open the menu", c.WHITE)
+        row("code-exec", "Open the menu (arrows, Enter or a shortcut)", c.WHITE)
         row("code-exec apply", "Apply the plan from your clipboard", c.WHITE)
         row("code-exec bundle", "Copy a compact project summary", c.WHITE)
         row("code-exec watch", "Apply plans as you copy them", c.WHITE)
         row("code-exec undo", "Revert the last applied plan", c.WHITE)
+        row("code-exec mode", "Show or set the mode: auto (default), ask, plan", c.WHITE)
         row("code-exec update", "Install the latest version", c.WHITE)
 
         lines.append(self._divider("Options"))
@@ -218,6 +307,7 @@ class TerminalUI(PromptMixin, MessageMixin, PanelMixin):
         row("--diff", "Show changes before applying", c.CYAN)
         row("--dry-run", "Preview without changing files", c.CYAN)
         row("--yes", "Apply without asking", c.CYAN)
+        row("--mode", "auto, ask or plan, for this run only", c.CYAN)
         row("--with-tests", "bundle: outline test files too", c.CYAN)
         row("--full", "bundle: include full file contents", c.CYAN)
         lines.append("")
@@ -226,41 +316,63 @@ class TerminalUI(PromptMixin, MessageMixin, PanelMixin):
     def banner(self) -> None:
         c = self.palette
         print()
-        print(f"  {c.paint('◆', c.CORAL)} {c.paint('code-exec', c.WHITE, bold=True)} {c.paint('v1.3', c.SLATE)}")
+        print(self.glyphs(f"  {c.paint('◆', c.CORAL)} {c.paint('code-exec', c.WHITE, bold=True)} {c.paint(self.VERSION, c.SLATE)}"))
         print()
+
+    def mode_badge(self) -> str:
+        c = self.palette
+        color = {"auto": c.GREEN, "ask": c.AMBER, "plan": c.CYAN}[self.mode]
+        return f"{c.paint(f'● {self.mode} mode', color, bold=True)}  {c.paint('· ' + self.MODE_HELP[self.mode], c.SLATE)}"
+
+    def auto_summary(self, file_count: int, commands: list[str]) -> None:
+        c = self.palette
+        print(c.paint(f"  Applied without asking: {file_count} file(s), {len(commands)} sandboxed command(s).", c.SLATE))
+        for command in commands:
+            print(c.paint(f"    ❯ {command}", c.SLATE))
+        print(c.paint("  'code-exec undo' restores files; it cannot reverse what commands did.\n", c.SLATE))
+
+    def default_mode_notice(self) -> None:
+        self._card("auto mode is now the default", "info", [
+            self._line("Safe file changes and sandboxed tests run without asking."),
+            self._line("Network, destructive and unknown commands still ask."),
+            self._kv("Go back", self.palette.paint("code-exec mode ask", self.palette.CYAN)),
+        ])
+
+    def _git_state(self, root: Path) -> tuple[str, int] | None:
+        """(branch, number of changed paths), or None outside a repository."""
+        if not (root / ".git").exists():
+            return None
+        try:
+            run = lambda *args: subprocess.run(["git", *args], cwd=root, capture_output=True, text=True, timeout=2).stdout.strip()
+            branch = run("branch", "--show-current")
+            if not branch:
+                return None
+            status = run("status", "--porcelain")
+        except (OSError, subprocess.SubprocessError):
+            return None
+        return branch, len(status.splitlines()) if status else 0
 
     def header(self, root: Path) -> None:
         c = self.palette
-        inner_w = self._width() - 4
         self.banner()
         path = str(root)
         home = str(Path.home())
         if path == home or path.startswith(home + os.sep):
             path = "~" + path[len(home):]
-        if len(path) > inner_w - 6:
-            path = "…" + path[-(inner_w - 7):]
+        room = max(8, self._inner() - 15)
+        if _vlen(path) > room:  # keep the end: it names the project
+            while _vlen(path) > room - 1:
+                path = path[1:]
+            path = "…" + path
 
-        git_info = ""
-        git_dir = root / ".git"
-        if git_dir.exists():
-            try:
-                import subprocess
-                branch_res = subprocess.run(["git", "branch", "--show-current"], cwd=root, capture_output=True, text=True, timeout=2)
-                branch = branch_res.stdout.strip()
-                if branch:
-                    status_res = subprocess.run(["git", "status", "--porcelain"], cwd=root, capture_output=True, text=True, timeout=2)
-                    dirty = len(status_res.stdout.strip().splitlines()) if status_res.stdout.strip() else 0
-                    stat_badge = f"{dirty} modified" if dirty else "clean"
-                    stat_color = c.AMBER if dirty else c.GREEN
-                    git_info = f"  {c.paint('⎇', c.CYAN)} {c.paint(branch, c.WHITE, bold=True)} ({c.paint(stat_badge, stat_color)})"
-            except Exception:
-                pass
-
-        proj_line = f"{c.paint('▸', c.CORAL)} {c.paint(path, c.WHITE, bold=True)}{git_info}"
-        self.render_panel(
-            title=self._title("Project", "brand"),
-            lines=[self._line(proj_line)],
-        )
+        lines = [self._kv("Project", c.paint(path, c.WHITE, bold=True))]
+        git = self._git_state(root)
+        if git:
+            branch, dirty = git
+            state = c.paint(f"{dirty} modified", c.AMBER) if dirty else c.paint("clean", c.GREEN)
+            lines.append(self._kv("Branch", f"{c.paint(branch, c.CYAN, bold=True)}  {state}"))
+        lines.append(self._kv("Mode", self.mode_badge()))
+        self.render_panel(title=self._title("Project", "brand"), lines=lines)
         print()
 
     def project_root(self, root: Path) -> None:
@@ -270,20 +382,88 @@ class TerminalUI(PromptMixin, MessageMixin, PanelMixin):
     # Apply flow
     # ------------------------------------------------------------------ #
 
+    SPINNER = "⠋⠙⠹⠸⠼⠴⠦⠧⠇⠏"
+    _total = 0
+    _completed: set = set()
+    _started = 0.0
+
     def start_apply(self, total: int) -> None:
+        self._total = total
+        self._completed = set()
+        self._started = time.monotonic()
         noun = "step" if total == 1 else "steps"
         print(self.panel_top(self._title(f"Executing · {total} {noun}", "run")))
 
+    def _counter(self, idx: int, total: int) -> str:
+        return self.palette.paint(f"{idx:>{len(str(total))}}/{total}", self.palette.SLATE)
+
     def step_done(self, idx: int, total: int, message: str) -> None:
         c = self.palette
+        self._completed.add(idx)
         icon = c.paint("✓", c.GREEN)
-        step = c.paint(f"{idx:>{len(str(total))}}/{total}", c.SLATE)
-        print(self.panel_row(f"  {icon} {step}  {message}"))
+        print(self.panel_row(f"  {icon} {self._counter(idx, total)}  {message}"), flush=True)
 
     def command(self, cmd: str) -> None:
         c = self.palette
         prompt = c.paint("❯", c.CYAN, bold=True)
-        print(self.panel_row(f"  {prompt} {c.paint(cmd, c.WHITE)}"), flush=True)
+        print(self.panel_row(f"  {prompt} {c.paint(sanitize(cmd), c.WHITE)}"), flush=True)
+
+    def elapsed(self) -> str:
+        return f"{time.monotonic() - self._started:.1f}s" if self._started else ""
+
+    def pending_lines(self) -> list[str]:
+        """Plan steps that never reported completion, for a stopped run."""
+        c = self.palette
+        lines = []
+        for idx, op in enumerate(self._steps, 1):
+            if idx in self._completed or op.command == "FETCH":
+                continue
+            target = self._op_parts(op)[0]
+            lines.append(f"  {c.paint('○', c.SLATE)} {self._badge(op.command)} {target}")
+        return lines
+
+    def spinner_line(self, label: str, frame: int, seconds: int) -> str:
+        """One line that never wraps, so it can be redrawn with a carriage return."""
+        c = self.palette
+        parts = [c.paint(self.SPINNER[frame % len(self.SPINNER)], c.CYAN)]
+        if self._total:
+            current = min(len(self._completed) + 1, self._total)
+            parts.append(f"{self.progress_bar(len(self._completed), self._total)} {self._counter(current, self._total)}")
+        parts.append(c.paint(sanitize(label).replace("\n", " "), c.WHITE))
+        clock = c.paint(f"{seconds}s", c.SLATE)
+        head = _fit("  " + "  ".join(parts), max(10, self._width() - _vlen(clock) - 2))
+        line = f"{head}  {clock}"
+        return line if self.unicode else line.translate(_SPINNER_ASCII)
+
+    @contextmanager
+    def _animated(self, label: str, delay: float):
+        """Redraw a spinner while the body runs; interactive terminals only."""
+        if not (hasattr(sys.stdout, "isatty") and sys.stdout.isatty()):
+            yield
+            return
+
+        done = threading.Event()
+
+        def animate() -> None:
+            start = time.monotonic()
+            if done.wait(delay):  # Fast work finishes without any flicker.
+                return
+            frame = 0
+            while not done.is_set():
+                sys.stdout.write(f"\r{self.spinner_line(label, frame, int(time.monotonic() - start))}\033[K")
+                sys.stdout.flush()
+                frame += 1
+                done.wait(0.1)
+            sys.stdout.write("\r\033[K")
+            sys.stdout.flush()
+
+        thread = threading.Thread(target=animate, daemon=True)
+        thread.start()
+        try:
+            yield
+        finally:
+            done.set()
+            thread.join(timeout=1)
 
     def build_tree_lines(self, operations: list[Operation]) -> list[str]:
         root_nodes: dict[str, _TreeNode] = {}
@@ -372,6 +552,10 @@ class TerminalUI(PromptMixin, MessageMixin, PanelMixin):
                     name_str = c.paint(child.name, name_color)
 
                 tags = []
+                if child.action in {"create", "mkdir"}:
+                    tags.append(c.paint("new", c.GREEN))
+                elif child.action == "edit":
+                    tags.append(c.paint("edit", c.AMBER))
                 if child.action == "delete":
                     tags.append(c.paint("deleted", c.RED))
                 elif child.action == "move":
@@ -398,6 +582,10 @@ class TerminalUI(PromptMixin, MessageMixin, PanelMixin):
             if idx > 0:
                 lines.append("")
             tags = []
+            if root.action in {"create", "mkdir"}:
+                tags.append(c.paint("new", c.GREEN))
+            elif root.action == "edit":
+                tags.append(c.paint("edit", c.AMBER))
             if root.action == "delete":
                 tags.append(c.paint("deleted", c.RED))
             elif root.action == "move":
@@ -425,122 +613,71 @@ class TerminalUI(PromptMixin, MessageMixin, PanelMixin):
         self.render_panel(title=self._title("Directory structure", "info"), lines=[""] + lines + [""])
         print()
 
-    @contextmanager
     def running(self, label: str = "Running", delay: float = 0.3):
-        """Spinner with elapsed seconds while a slow command runs (terminals only)."""
-        if not (hasattr(sys.stdout, "isatty") and sys.stdout.isatty()):
-            yield
-            return
-
-        done = threading.Event()
-        c = self.palette
-
-        def _animate() -> None:
-            start = time.monotonic()
-            if done.wait(delay):  # Fast commands finish without any flicker.
-                return
-            frames = "⠋⠙⠹⠸⠼⠴⠦⠧⠇⠏"
-            idx = 0
-            while not done.is_set():
-                elapsed = int(time.monotonic() - start)
-                sys.stdout.write(
-                    f"\r  {c.paint(frames[idx % len(frames)], c.CYAN)} {c.paint(label, c.WHITE)} "
-                    f"{c.paint(f'{elapsed}s', c.SLATE)}\033[K"
-                )
-                sys.stdout.flush()
-                idx += 1
-                done.wait(0.1)
-            sys.stdout.write("\r\033[K")
-            sys.stdout.flush()
-
-        thread = threading.Thread(target=_animate, daemon=True)
-        thread.start()
-        try:
-            yield
-        finally:
-            done.set()
-            thread.join(timeout=1)
+        """Spinner with progress and elapsed seconds while a slow command runs."""
+        return self._animated(label, delay)
 
     def searching(self, target: str):
-        """Context manager displaying a live searching indicator during expensive scans."""
-        class _SearchStatus:
-            def __init__(self, ui_inst, file_target: str):
-                self.ui = ui_inst
-                self.target = file_target
-                self.stop_event = None
-                self.thread = None
+        """Context manager displaying a live indicator during expensive scans."""
+        return _Status(self, f"Searching in {target}")
 
-            def start(self):
-                import threading
-                import time
-
-                self.stop_event = threading.Event()
-                is_tty = hasattr(sys.stdout, "isatty") and sys.stdout.isatty()
-                if not is_tty:
-                    return self
-
-                c = self.ui.palette
-
-                def _animate():
-                    dots = [".  ", ".. ", "...", "   "]
-                    idx = 0
-                    time.sleep(0.18)
-                    while not self.stop_event.is_set():
-                        dot = dots[idx % len(dots)]
-                        msg = f"\r  {c.paint('●', c.CYAN)} Searching in {c.paint(self.target, c.WHITE)} {c.paint(dot, c.AMBER)}"
-                        sys.stdout.write(msg)
-                        sys.stdout.flush()
-                        idx += 1
-                        time.sleep(0.18)
-                    sys.stdout.write("\r\033[K")
-                    sys.stdout.flush()
-
-                self.thread = threading.Thread(target=_animate, daemon=True)
-                self.thread.start()
-                return self
-
-            def stop(self):
-                if self.stop_event is not None:
-                    self.stop_event.set()
-                if self.thread and self.thread.is_alive():
-                    self.thread.join(timeout=0.3)
-                try:
-                    sys.stdout.write("\r\033[K")
-                    sys.stdout.flush()
-                except Exception:
-                    pass
-
-            def __enter__(self):
-                self.ui._active_search = self
-                return self.start()
-
-            def __exit__(self, exc_type, exc_val, exc_tb):
-                self.stop()
-                if getattr(self.ui, "_active_search", None) is self:
-                    self.ui._active_search = None
-
-        return _SearchStatus(self, target)
+    def diff_lines(self, diff_text: str) -> list[str]:
+        c = self.palette
+        out: list[str] = []
+        old = new = None
+        numbered = not self._compact(self.WIDE_COLS)
+        for raw in diff_text.split("\n"):
+            line = sanitize(raw.rstrip("\r\n")).rstrip()
+            hunk = re.match(r"@@ -(\d+)(?:,\d+)? \+(\d+)", line)
+            if line.startswith("--- "):
+                old = new = None
+                previous = line[4:]
+                continue
+            if line.startswith("+++ "):
+                name = line[4:] if line[4:] != "/dev/null" else previous
+                name = name[2:] if name.startswith(("a/", "b/")) else name
+                out.append(self._divider(name))
+                continue
+            if hunk:
+                old, new = int(hunk.group(1)), int(hunk.group(2))
+                out.append(self._diff_line(line))
+                continue
+            if not line:
+                continue
+            if old is None or not numbered:
+                out.append(self._diff_line(line))
+                continue
+            mark = line[0]
+            left = "" if mark == "+" else str(old)
+            right = "" if mark == "-" else str(new)
+            old += mark != "+"
+            new += mark != "-"
+            out.append(f"{c.paint(f'{left:>4} {right:>4} │ ', c.SLATE)}{self._diff_line(line)}")
+        return out
 
     def show_diff(self, diff_text: str) -> None:
         c = self.palette
         if not diff_text.strip():
             print(c.paint("\n  No diff detected for planned operations.\n", c.SLATE))
             return
-        lines = [self._diff_line(ln.rstrip()) for ln in diff_text.splitlines()]
-        self._card("Proposed diff", "info", lines, wide=True)
+        self._card("Proposed diff", "info", self.diff_lines(diff_text), wide=True)
 
     def cancelled(self) -> None:
-        c = self.palette
-        print(c.paint("  Cancelled. No files were modified.\n", c.SLATE))
+        print()
+        self.note("Cancelled. No files were modified.", "warn")
+        print()
 
     def done(self) -> None:
         c = self.palette
         print(self.panel_bottom())  # close the "Executing" panel
-        lines = [
-            self._line("All operations applied cleanly.", c.WHITE, bold=True),
-            self._kv("Review", c.paint("git diff", c.CYAN)),
-        ]
+        steps = f"{len(self._completed)}/{self._total} steps" if self._total else ""
+        lines = [self._line("All operations applied cleanly.", c.WHITE, bold=True)]
+        if steps:
+            lines.append(self._kv("Completed", c.paint(f"{steps} in {self.elapsed()}", c.SLATE)))
+        lines.append(self._kv("Review", c.paint("git diff", c.CYAN)))
+        lines.append(self._kv("Revert", c.paint("code-exec undo", c.CYAN)))
         self._card("Success", "ok", lines)
+        self._reset_progress()
 
     def dry_run(self) -> None:
         c = self.palette
@@ -549,6 +686,23 @@ class TerminalUI(PromptMixin, MessageMixin, PanelMixin):
             self._line("All operations simulated cleanly.", c.WHITE, bold=True),
             self._kv("Files", c.paint("unchanged", c.SLATE)),
         ])
+        self._reset_progress()
+
+    def _reset_progress(self) -> None:
+        self._total, self._completed, self._started, self._steps = 0, set(), 0.0, []
+
+    def undo_success(self, message: str) -> None:
+        self._card("Undo", "ok", [self._line(sanitize(line)) for line in message.split("\n")])
+
+    def show_themes(self) -> None:
+        c = self.palette
+        lines = []
+        for name in c.themes:
+            current = name == c.current_theme
+            marker = c.paint("●", c.CORAL) if current else c.paint("○", c.SLATE)
+            lines.append(f"  {marker} {c.paint(name, c.WHITE, bold=current)}")
+        lines += ["", self._kv("Switch", c.paint("code-exec theme <name>", c.CYAN))]
+        self._card(f"Theme · {c.current_theme}", "brand", lines)
 
     def parse_check_success(self, count: int) -> None:
         c = self.palette

@@ -17,7 +17,7 @@ A deterministic, atomic local code executor and guardrailed runtime designed for
 
 ## Key Highlights
 - **Full AI Response Extraction**: Copy the *entire* conversational response. `code-exec` extracts the executable ````code_exec```` block and automatically ignores conversational prose, markdown headers, and unrelated code snippets.
-- **Execution Approval & Guardrails**: Matches direct test/check commands exactly (`pytest`, `python3 -m unittest`, `cargo test`, `ruff check`). Package installs, npm/pnpm/yarn scripts, custom commands, and shell syntax require interactive terminal approval, even with `--yes`. Approved custom commands use OS network restrictions where supported; explicitly approved network commands are exempt.
+- **Permission Modes**: `auto` (default) applies safe, reversible changes and sandboxed tests without asking; risky operations need approval and dangerous ones are blocked. `ask` and `plan` are also available.
 - **Persistent Rollback (`undo`)**: Retains project-local transaction journals and file snapshots under `.code_exec/backups/`, enabling full rollback via `code-exec undo`.
 - **Pre-Execution Diff Preview**: Inspect formatted unified diffs before confirming with `--diff` or by pressing `v` at the confirmation prompt.
 - **Stale Preview Protection**: Cached edit and insertion positions are reused only for the exact content that was validated. Changed content stops the plan with `STALE_FILE`; fetch current content and rebuild the plan.
@@ -96,6 +96,10 @@ code-exec
 │  h  Help                all commands and options     │
 │  q  Exit                                             │
 ```
+
+On a terminal, move with the arrow keys and press Enter, or press the shortcut shown (`:` to type a command). The plan review uses the same keys: `y` apply, `d` diff, `t` tree, `n` or Esc to cancel. Enter alone never approves a plan.
+
+Set `CODE_EXEC_PLAIN=1` for typed prompts (screen readers, unusual terminals), `CODE_EXEC_ASCII=1` to avoid box-drawing characters, and `NO_COLOR=1` to turn colours off. Pipes and CI use typed prompts automatically.
 
 ### 2. Direct CLI Execution
 You can bypass the menu for instant automation:
@@ -214,11 +218,33 @@ Line numbers copied into SEARCH/REPLACE (`19 | code`) are removed when the block
 
 ## Security & Guardrails
 
+### Permission modes
+
+| Mode | When you are asked |
+|---|---|
+| `auto` (default) | Only for risky operations |
+| `ask` | Once for every plan |
+| `plan` | Never: preview only, nothing changes |
+
+Set a mode with `code-exec mode <name>` (saved), `--mode <name>` (one run) or `CODE_EXEC_MODE`. Without a terminal, the default is not enough to apply a plan: pass `--yes` or choose `auto` explicitly.
+
+In `auto` mode:
+
+- **Runs without asking:** file changes that `code-exec undo` can restore, and recognised tests, linters and builds.
+- **Asks:** network and package installs, commands that delete, move or rewrite files, git changes, unrecognised commands, shell syntax, folder deletes, and edits to files tools run automatically (`.husky/`, `.envrc`, `.code-exec-verify`, ...).
+- **Commits** the plan's `COMMIT` on its own, unless the repository has git hooks. It never pushes.
+- **Watch mode** applies safe changes from any plan you copy, so use `--mode ask` if you copy plans you have not read.
+
+Commands that run without asking are sandboxed: no network, writes only to the project and temp folders, no access to credential folders such as `~/.ssh`. This needs `sandbox-exec` (macOS) or `bwrap` (Linux); without it, and on Windows, they ask. A sandboxed command can still change files inside the project, and `undo` does not reverse that.
+
+Forbidden commands and protected files stay blocked in every mode. "Don't ask again" is offered only for unrecognised commands, is saved per project in `~/.config/code_exec/settings.json`, and matches the exact command line. `--yes` skips plan confirmation only; it does not approve risky `RUN` commands.
+
+
 `code-exec` incorporates multi-layered execution safeguards:
 
 1. **Command Whitelisting**:
-   - Direct test/check commands (`python3 -m unittest`, `pytest`, `cargo test`, `ruff check`, `black --check`, `git status`, etc.) run automatically. Test tools execute project code; automatic approval is not a guarantee that the code is safe.
-   - Package installations, npm/pnpm/yarn scripts (including `npm test`), custom commands, malformed quoting, and shell syntax require interactive terminal confirmation (`[y/N]`). `--yes` does not bypass it; noninteractive execution is denied for these commands.
+   - What runs without asking depends on the [permission mode](#permission-modes). Test tools execute project code, so in `auto` mode they run only inside the sandbox.
+   - Risky commands require interactive terminal confirmation. `--yes` does not bypass it.
    - Destructive patterns (`rm -rf`, `sudo`, `curl | sh`, `wget`) are strictly blocked.
 
 2. **Network Sandboxing**:

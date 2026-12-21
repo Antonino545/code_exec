@@ -5,6 +5,7 @@ import re
 import shlex
 import subprocess
 import sys
+import tempfile
 from pathlib import Path
 
 from code_exec_types import (
@@ -58,6 +59,93 @@ def build_sandboxed_command(command: str, needs_prompt: bool) -> tuple[str, dict
         actual_cmd = f'powershell.exe -NoProfile -NonInteractive -ExecutionPolicy Restricted -Command "{escaped_cmd}"'
 
     return actual_cmd, extra_env
+
+
+_SECRET_DIRS = (".ssh", ".aws", ".gnupg", ".azure", ".kube", ".docker", ".config/gh", ".config/gcloud", "Library/Keychains")
+_SECRET_FILES = (".netrc", ".npmrc", ".pypirc", ".git-credentials")
+_SECRET_ENV = re.compile(r"KEY|TOKEN|SECRET|PASSWORD|PASSWD|CREDENTIAL|COOKIE|AUTH_SOCK", re.IGNORECASE)
+_sandbox_probe: dict[str, bool] = {}
+
+
+def sandbox_available(root: Path) -> bool:
+    """True when auto-allowed commands can be confined to the project."""
+    resolved = root.resolve()
+    home = Path.home().resolve()
+    if resolved == home or resolved in home.parents:
+        return False  # "writes stay in the project" would protect nothing
+    if sys.platform == "darwin":
+        probe = ["sandbox-exec", "-p", "(version 1) (allow default)", "/usr/bin/true"]
+    elif sys.platform.startswith("linux"):
+        probe = ["bwrap", "--ro-bind", "/", "/", "--unshare-net", "true"]
+    else:
+        return False
+    key = sys.platform
+    if key not in _sandbox_probe:
+        try:
+            done = subprocess.run(probe, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, timeout=10)
+            _sandbox_probe[key] = done.returncode == 0
+        except (OSError, subprocess.SubprocessError):
+            _sandbox_probe[key] = False
+    return _sandbox_probe[key]
+
+
+def _quote_sbpl(path: Path | str) -> str:
+    escaped = str(path).replace("\\", "\\\\").replace('"', '\\"')
+    return f'"{escaped}"'
+
+
+def _macos_profile(root: Path, home: Path) -> str:
+    writable = " ".join(f"(subpath {_quote_sbpl(p)})" for p in (root, "/private/tmp", "/private/var/folders", "/dev"))
+    locked = " ".join(f"(subpath {_quote_sbpl(root / name)})" for name in (".git", ".code_exec"))
+    secrets = " ".join(
+        [f"(subpath {_quote_sbpl(home / d)})" for d in _SECRET_DIRS]
+        + [f"(literal {_quote_sbpl(home / f)})" for f in _SECRET_FILES]
+    )
+    return (
+        "(version 1) (allow default)"
+        " (deny network-outbound)"
+        " (deny appleevent-send) (deny lsopen)"  # no launching programs outside the sandbox
+        " (deny file-write*)"
+        f" (allow file-write* {writable})"
+        f" (deny file-write* {locked})"
+        ' (deny file-write* (regex #"/\\.env(\\.[^/]*)?$"))'
+        f" (deny file-read* {secrets})"
+    )
+
+
+def build_strict_command(command: str, root: Path) -> tuple[str, dict[str, str]]:
+    """
+    Wrap a command that runs without asking: no network, writes only inside the
+    project and temp folders, no credential folders, no secrets in the
+    environment. Returns (shell command, environment).
+    """
+    root = root.resolve()
+    home = Path.home().resolve()
+    env = {name: value for name, value in os.environ.items() if not _SECRET_ENV.search(name)}
+    cache = str(Path(tempfile.gettempdir()) / "code_exec-cache")
+    env.update(
+        XDG_CACHE_HOME=cache,
+        GOCACHE=str(Path(cache) / "go-build"),
+        npm_config_cache=str(Path(cache) / "npm"),
+    )
+
+    if sys.platform == "darwin":
+        profile = _macos_profile(root, home)
+        return f"sandbox-exec -p {shlex.quote(profile)} /bin/sh -c {shlex.quote(command)}", env
+
+    args = ["bwrap", "--ro-bind", "/", "/", "--dev", "/dev", "--proc", "/proc",
+            "--tmpfs", "/tmp", "--bind", str(root), str(root), "--unshare-net", "--die-with-parent"]
+    for name in (".git", ".code_exec"):
+        if (root / name).exists():
+            args += ["--ro-bind", str(root / name), str(root / name)]
+    for name in _SECRET_DIRS:
+        if (home / name).is_dir():
+            args += ["--tmpfs", str(home / name)]
+    for name in _SECRET_FILES:
+        if (home / name).is_file():
+            args += ["--ro-bind", "/dev/null", str(home / name)]
+    args += ["/bin/sh", "-c", command]
+    return shlex.join(args), env
 
 
 def validate_run_command(cmd: str) -> bool:

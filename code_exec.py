@@ -33,6 +33,16 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 from code_exec_ui import ui
+from code_exec_policy import assess, file_risk, has_git_hooks
+from code_exec_sandbox import sandbox_available
+from code_exec_settings import (
+    MODES,
+    allowed_commands,
+    remember_commands,
+    resolve_mode,
+    save_mode,
+    take_default_notice,
+)
 
 # Re-export types, constants, and errors for backward compatibility
 from code_exec_types import (
@@ -150,8 +160,8 @@ def _main_impl(argv=None) -> int:
 
     # Ensure .code_exec/ is always ignored by git in the active repository
     try:
-        from code_exec_plan_export import ensure_gitignore_entry
-        ensure_gitignore_entry(ROOT, ".code_exec")
+        from code_exec_plan_export import ensure_git_exclude_entry
+        ensure_git_exclude_entry(ROOT, ".code_exec")
     except Exception:
         pass
 
@@ -185,6 +195,8 @@ def _main_impl(argv=None) -> int:
     parser.add_argument("--file", help="Read instructions from a file ('-' for stdin)")
     parser.add_argument("--dry-run", action="store_true",
                         help="Validate and show operations without applying")
+    parser.add_argument("--mode", choices=MODES, default=None,
+                        help="When to ask: auto (default), ask, or plan (preview only)")
     parser.add_argument("--yes", action="store_true",
                         help="Apply without confirmation")
     parser.add_argument("--no-run", action="store_true",
@@ -268,7 +280,7 @@ def _main_impl(argv=None) -> int:
     elif args.action == "undo":
         success, msg = undo_last_run()
         if success:
-            print(ui.palette.paint(f"\n    {msg}\n", ui.palette.GREEN, bold=True))
+            ui.undo_success(msg)
             return 0
         return fail(msg)
     elif args.action in {"commit-prompt", "docommit", "commit"}:
@@ -311,25 +323,26 @@ def _main_impl(argv=None) -> int:
         args.prompt = True
         args.short = True
         args.action = None
+    elif args.action == "mode":
+        interactive = sys.stdin.isatty()
+        if args.subarg:
+            if not save_mode(args.subarg):
+                return fail(f"Could not save mode '{args.subarg}'. Choose: {', '.join(MODES)}")
+        ui.mode, source = resolve_mode(args.mode, interactive)
+        print(f"\n  {ui.mode_badge()}  ({source})\n")
+        return 0
     elif args.action == "themes":
-        themes = list(ui.palette.themes.keys())
-        print(f"\n  🎨 Current theme: {ui.palette.current_theme}")
-        print(f"  Available themes: {', '.join(themes)}")
-        print("  Usage: code-exec theme <name>\n")
+        ui.show_themes()
         return 0
     elif args.action == "theme":
-        if args.subarg:
-            if args.subarg in ui.palette.themes:
-                ui.palette.set_theme(args.subarg)
-                print(f"\n  ✨ Theme successfully switched to '{args.subarg}'!\n")
-                return 0
-            else:
-                return fail(f"Unknown theme '{args.subarg}'. Available: {', '.join(ui.palette.themes.keys())}")
-        else:
-            print(f"\n  🎨 Current theme: {ui.palette.current_theme}")
-            print(f"  Available themes: {', '.join(ui.palette.themes.keys())}")
-            print("  Usage: code-exec theme <name>\n")
+        if not args.subarg:
+            ui.show_themes()
             return 0
+        if args.subarg not in ui.palette.themes:
+            return fail(f"Unknown theme '{args.subarg}'. Available: {', '.join(ui.palette.themes.keys())}")
+        ui.palette.set_theme(args.subarg)
+        ui.note(f"Theme successfully switched to '{args.subarg}'!", "ok")
+        return 0
     elif args.action in {"watch", "listen", "-w"}:
         args.watch = True
         args.action = None
@@ -348,6 +361,8 @@ def _main_impl(argv=None) -> int:
     elif args.action in {"install-completions", "install-completion"}:
         args.install_completions = True
         args.action = None
+    elif args.action == "apply":
+        pass  # handled below; without this it is reported as unknown
     elif args.action and not args.file and not Path(args.action).exists():
         return fail(f"Unknown command or file: '{args.action}'. Run 'code-exec' without arguments for the menu.")
 
@@ -372,6 +387,9 @@ def _main_impl(argv=None) -> int:
         getattr(args, "watch", False),
         getattr(args, "install_completions", False),
     ])
+    mode, mode_source = resolve_mode(args.mode, is_interactive)
+    ui.mode = mode
+    args.mode_resolved = mode
     if args.action is None and not has_flags and is_interactive:
         choice = ui.interactive_menu(ROOT)
         if choice in {"q", "quit", "exit", ""}:
@@ -394,7 +412,7 @@ def _main_impl(argv=None) -> int:
         elif choice in {"6", "undo"}:
             success, msg = undo_last_run()
             if success:
-                print(ui.palette.paint(f"\n    {msg}\n", ui.palette.GREEN, bold=True))
+                ui.undo_success(msg)
                 return 0
             return fail(msg)
         elif choice in {"7", "c", "commit", "commit-prompt", "docommit"}:
@@ -409,13 +427,23 @@ def _main_impl(argv=None) -> int:
         elif choice in {"9", "short-prompt"}:
             args.prompt = True
             args.short = True
+        elif choice == "m":
+            chosen = MODES[(MODES.index(mode) + 1) % len(MODES)]
+            if not save_mode(chosen):
+                return fail("Could not save the mode setting.")
+            ui.mode = chosen
+            print(f"\n  Saved. {ui.mode_badge()}")
+            if mode_source in {"flag", "env"}:
+                print("  --mode / CODE_EXEC_MODE still overrides it.")
+            print()
+            return 0
         elif choice in {"t", "theme", "themes"}:
             themes = list(ui.palette.themes.keys())
             curr = ui.palette.current_theme
             idx = (themes.index(curr) + 1) % len(themes)
             next_t = themes[idx]
             ui.palette.set_theme(next_t)
-            print(f"\n  ✨ Theme switched to '{next_t}'!\n")
+            ui.note(f"Theme switched to '{next_t}'!", "ok")
             return 0
         else:
             ui.error(f"Invalid option: {choice}")
@@ -433,8 +461,15 @@ def _main_impl(argv=None) -> int:
             return 0
         return fail(f"Could not install completions: {msg}")
 
+    if mode == "plan":
+        args.dry_run = True
+    def announce_default() -> None:
+        if mode == "auto" and mode_source == "default" and take_default_notice():
+            ui.default_mode_notice()
+
     if getattr(args, "watch", False):
         from code_exec_watch import watch_clipboard
+        announce_default()
         return watch_clipboard(
             args,
             ROOT,
@@ -557,6 +592,9 @@ def _main_impl(argv=None) -> int:
         return fail("Reading the plan from stdin requires --yes, --dry-run, or --check "
                     "(stdin can't be used for the confirmation prompt).")
 
+    if not args.check:
+        announce_default()
+
     try:
         text = read_input(args)
     except (OSError, UnicodeDecodeError, RuntimeError) as exc:
@@ -612,7 +650,10 @@ def _main_impl(argv=None) -> int:
         return fail(f"Validation failed: {exc}\n\nNo files were modified.")
 
     ui.header(ROOT)
-    ui.show_plan(operations, reason, deferred)
+    sandbox_ok = mode != "auto" or sandbox_available(ROOT)
+    remembered = allowed_commands(ROOT)
+    needs = assess(operations, ROOT, mode, remembered, sandbox_ok)
+    ui.show_plan(operations, reason, deferred, assessment=needs)
 
     if args.tree or should_show_folder_tree(operations):
         ui.show_tree(operations)
@@ -628,12 +669,32 @@ def _main_impl(argv=None) -> int:
         return apply_plan(operations, args.timeout, no_commit=True, auto_commit=True, dry_run=True, match_cache=match_cache)
 
     is_pure_fetch = all(op.command == "FETCH" for op in operations)
-    if not args.yes and not is_pure_fetch:
-        if not ui.confirm(diff_text=diff_text, on_view_tree=(lambda: ui.show_tree(operations)) if operations else None):
+    if args.verify and not sandbox_ok:
+        needs.asks.append(("--verify", "runs project code and no sandbox is available"))
+    approved: frozenset = frozenset()
+    if not args.yes and not is_pure_fetch and (mode != "auto" or needs.asks):
+        if mode == "auto" and not is_interactive:
+            return fail("This plan needs approval and there is no terminal to ask in. No files were modified.")
+        answer = ui.approve(
+            needs.asks, needs.rememberable, diff_text=diff_text,
+            on_view_tree=(lambda: ui.show_tree(operations)) if operations else None,
+        )
+        if answer == "no":
             ui.cancelled()
             return 0
+        approved = frozenset(needs.commands)
+        if answer == "always" and not remember_commands(ROOT, needs.rememberable):
+            ui.warn("Could not save that choice; you will be asked again next time.")
 
-    return apply_plan(operations, args.timeout, no_commit=args.no_commit, auto_commit=args.yes, match_cache=match_cache, verify_cmd=args.verify)
+    # auto mode commits on its own, unless that would run hooks or autorun edits.
+    auto_commit = args.yes or (
+        mode == "auto"
+        and not any(op.command != "RUN" and file_risk(op, ROOT) for op in operations)
+        and not has_git_hooks(ROOT)
+    )
+    return apply_plan(operations, args.timeout, no_commit=args.no_commit, auto_commit=auto_commit,
+                      match_cache=match_cache, verify_cmd=args.verify,
+                      mode=mode, approved=approved, remembered=remembered)
 
 
 def main(argv=None) -> int:
