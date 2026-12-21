@@ -168,6 +168,27 @@ def _comparable(line: str, mode: str) -> str:
     return line
 
 
+def _same_content(wanted: list[str], actual: list[str]) -> bool:
+    """
+    True if two blocks differ only in spacing, blank lines or symbols the SEARCH side lost.
+    Similarity alone must never write: one differing line would be silently overwritten.
+    """
+    def code(lines: list[str]) -> list[str]:
+        return [ln for ln in lines if ln.strip() and not ln.strip().startswith(("#", "//"))]
+
+    def plain(line: str) -> str:
+        # Quote style, a trailing `;` and a comma before a closer do not change the code.
+        line = _strip_symbols_and_emojis(line).replace('"', "'")
+        return re.sub(r",\s*(?=[\]\)}])", "", line).rstrip("; ")
+
+    def same(want: str, have: str) -> bool:
+        invented = {c for c in want if ord(c) > 127} - set(have) - {"\u00a0"}
+        return not invented and plain(want) == plain(have)
+
+    wanted, actual = code(wanted), code(actual)
+    return len(wanted) == len(actual) and all(map(same, wanted, actual))
+
+
 def _long_block_hint(doc_lines: list[str], want_raw: list[str], target: str) -> str:
     """When a long block starts where expected, names the first line that differs."""
     if len(want_raw) <= BOUNDARY_ANCHOR_THRESHOLD:
@@ -517,7 +538,8 @@ def _find_unique_impl(doc: str, needle: str, what: str, target: str) -> MatchRes
             raise OpError(f"ERR|{err_prefix}_AMBIGUOUS|{target}|matched {len(candidates)} fuzzy candidates at [{cand_locs}]")
 
         # Single dominant candidate: Confident Zone vs Resolver Zone
-        if best.similarity >= CONFIDENT_THRESHOLD:
+        unchanged = _same_content(want_raw, doc_lines[best.start_line : best.end_line + 1])
+        if best.similarity >= CONFIDENT_THRESHOLD and unchanged:
             if pct < 100:
                 ui.warn(f"Fuzzy match ({pct}% similarity) accepted for {target} at lines {best.start_line + 1}-{best.end_line + 1}")
                 note = f" (fuzzy matched with {pct}% similarity)"
@@ -527,7 +549,7 @@ def _find_unique_impl(doc: str, needle: str, what: str, target: str) -> MatchRes
             return MatchResult(best.start, best.end, note, True, (best.start_line, best.end_line), similarity=best.similarity, candidates=candidates)
 
         else:
-            # Resolver Zone (RESOLVER_THRESHOLD <= similarity < CONFIDENT_THRESHOLD)
+            # Resolver Zone: borderline score, or the content differs. Needs consent.
             _verbose_note(f"Tier 7 (fuzzy borderline {pct}%): candidate found at lines {best.start_line + 1}-{best.end_line + 1}")
             if FUZZY_RESOLVER is not None:
                 ui.stop_searching()
@@ -542,9 +564,15 @@ def _find_unique_impl(doc: str, needle: str, what: str, target: str) -> MatchRes
                 return MatchResult(best.start, best.end, note, True, (best.start_line, best.end_line), similarity=best.similarity, candidates=candidates)
             else:
                 # Strict / Non-interactive: provide clear diagnostic guidance
-                diagnostic = _find_closest_match(doc, needle)
+                if best.similarity >= CONFIDENT_THRESHOLD:
+                    why = "but its content differs from SEARCH"
+                else:
+                    why = f"below {int(CONFIDENT_THRESHOLD * 100)}% threshold"
+                actual = "\n".join(doc_lines[best.start_line : best.end_line + 1])
                 raise OpError(
-                    f"ERR|{err_prefix}_NOT_FOUND|{target} (candidate found at lines {best.start_line + 1}-{best.end_line + 1} with {pct}% similarity, below {int(CONFIDENT_THRESHOLD * 100)}% threshold).{diagnostic}"
+                    f"ERR|{err_prefix}_NOT_FOUND|{target} (candidate found at lines {best.start_line + 1}-{best.end_line + 1} with {pct}% similarity, {why})."
+                    f"\n----- current lines {best.start_line + 1}-{best.end_line + 1}, copy exactly into {err_prefix} -----\n"
+                    f"{actual}\n----- end of current lines -----"
                 )
 
     _verbose_note(f"Tier 7 (fuzzy): no match in {target}")

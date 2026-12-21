@@ -184,6 +184,7 @@ The AI can analyze and explain its reasoning in plain text outside the code bloc
 | `PREPEND` | `PREPEND path <<< content >>>` | Prepends content to the start of a file. |
 | `INSERT_BEFORE` | `INSERT_BEFORE path MARKER <<<...>>> CONTENT <<<...>>>` | Inserts content immediately before an anchor. |
 | `INSERT_AFTER` | `INSERT_AFTER path MARKER <<<...>>> CONTENT <<<...>>>` | Inserts content immediately after an anchor. |
+| `REPLACE_SYMBOL` | `REPLACE_SYMBOL path:Symbol <<< ... >>>` | Replaces a whole function, method or class by name (Python, JS/TS, Java, C/C++/C#, Go, Rust, Swift, Kotlin, PHP, Scala, Dart, Ruby). Refuses when the name is ambiguous or its end is unclear. |
 | `FETCH` | `FETCH path[:start-end]` | Loads requested file or line range to clipboard for lazy context. |
 | `RUN` | `RUN shell command` | Runs a whitelisted or user-approved sandboxed command. |
 | `COMMIT` | `COMMIT message` | Scoped commit staging only modified files. |
@@ -204,8 +205,10 @@ The search and replace engine (`code_exec_matcher.py`) executes through an 8-tie
 6. **Token-Aware Structural Matching**:
    - **Python**: Normalizes string quotes, ignores comments, and drops optional trailing commas in lists/tuples.
    - **JS / TS**: Normalizes quotes, removes comments, and handles optional trailing commas before brackets.
-7. **High-Similarity Fuzzy Matching**: Employs structural sequence matching ($\ge 90\%$ threshold) to overcome minor punctuation drift.
+7. **High-Similarity Fuzzy Matching**: Applies a $\ge 90\%$ similar block only when the code is the same apart from spacing, quote style, comment lines and trailing punctuation. If any other content differs, it asks you (interactive) or refuses and shows the current lines.
 8. **Boundary Anchors (long blocks)**: A SEARCH block over 30 lines is located by its first and last lines, then every line in between must match (spacing, indentation and quote style aside). A block that differs or skips lines is rejected, never applied.
+
+Line numbers copied into SEARCH/REPLACE (`19 | code`) are removed when the block is not in the file as written. If SEARCH is not found but the new code is already there, the error is `ALREADY_APPLIED` with the line numbers.
 
 ---
 
@@ -227,7 +230,10 @@ The search and replace engine (`code_exec_matcher.py`) executes through an 8-tie
 4. **Multi-File Consistency Verification**:
    - `preflight()` statically inspects plans for conflicting sequences (e.g. duplicate creations or editing after deletion) before any changes touch your disk.
 
-5. **Failure Recovery**:
+5. **Damaging Edits**:
+   - An edit is refused if the new code stands in for lines with `... existing code ...`, would repeat the lines that follow it, or turns a Python file that parsed into one that does not.
+
+6. **Failure Recovery**:
    - File-operation errors trigger rollback. RUN or verification failure retains earlier changes and prevents the plan's commit. Failed RUNs save recovery manifests, including for CREATE-only plans.
    - `code-exec undo` restores journaled file operations, not command side effects. Partial undo retains backups and records completed steps so a retry does not repeat them. If progress could not be recorded safely, undo stops for manual inspection.
    - Clipboard diagnostics state whether no changes were applied, rollback completed, changes remain, or rollback was incomplete. Rebuild the full intended plan after complete rollback; fetch current content and resume unfinished work when changes remain. Recover an incomplete rollback before another executable plan.
