@@ -294,6 +294,15 @@ class TestLazyContextAndFetch(unittest.TestCase):
         exclude = (self.scratch / ".git" / "info" / "exclude").read_text(encoding="utf-8").splitlines()
         self.assertIn("context/", exclude)
 
+    def test_code_exec_ignore_file_is_git_excluded_on_startup(self):
+        (self.scratch / ".code-exec-ignore").write_text("artifacts/\n", encoding="utf-8")
+        with patch("code_exec.ROOT", self.scratch), patch("code_exec.set_clipboard"):
+            main(["fetch", "_test_scratch_fetch/sample.py"])
+
+        exclude = (self.scratch / ".git" / "info" / "exclude").read_text(encoding="utf-8").splitlines()
+        self.assertIn(".code-exec-ignore", exclude)
+        self.assertNotIn("code-exec-ignore", exclude)
+
     def test_cli_fetch_action(self):
         rel_path = f"_test_scratch_fetch/sample.py:2-4"
         with patch("code_exec.set_clipboard"):

@@ -100,10 +100,13 @@ def _main_impl(argv=None) -> int:
         except (AttributeError, ValueError):
             pass
 
-    # Ensure .code_exec/ is always ignored by git in the active repository
+    # Ensure .code_exec/ and code-exec's own ignore file are ignored by git in the active repository
     try:
         from code_exec_plan_export import ensure_git_exclude_entry
         ensure_git_exclude_entry(ROOT, ".code_exec")
+        for name in (".code-exec-ignore", "code-exec-ignore"):
+            if (ROOT / name).is_file():
+                ensure_git_exclude_entry(ROOT, name)
     except Exception:
         pass
 
