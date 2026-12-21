@@ -51,7 +51,8 @@ def _get_error_guidance(error_msg: str) -> str:
         hints.append(
             "- **SEARCH_NOT_FOUND**: The SEARCH block does not exist verbatim in the file.\n"
             "  ✅ **Do**: Copy the real lines from the file content provided in context "
-            "(lines marked `+` in the 'Closest candidate' diff above show what is actually there). "
+            "(the 'current lines' block, or the `+` lines of a 'Closest candidate' diff, "
+            "show what is actually there). "
             "Update your SEARCH block to match those exact lines.\n"
             "  ❌ **Do NOT**: Write the SEARCH block from memory, paraphrase it, "
             "or copy it from a previous version of the file."
@@ -69,6 +70,33 @@ def _get_error_guidance(error_msg: str) -> str:
             "  ✅ **Do**: Shrink the SEARCH block to a 3–6 line unique anchor. "
             "For large regions, FETCH the current numbered lines and use EDIT_RANGE with exact EXPECT text.\n"
             "  ❌ **Do NOT**: Include entire functions, classes, or components in a SEARCH block."
+        )
+    if "ERR|SYMBOL_" in error_msg:
+        hints.append(
+            "- **REPLACE_SYMBOL**: Use `path:Class.method` naming one existing declaration, and send that "
+            "whole declaration with the same name. If it cannot be located, use EDIT or EDIT_RANGE."
+        )
+    if "ERR|ALREADY_APPLIED" in error_msg:
+        hints.append(
+            "- **ALREADY_APPLIED**: The file already contains the new code. Do not send this edit "
+            "again; keep only the changes that are still missing."
+        )
+    if "ERR|LINE_NUMBERS" in error_msg:
+        hints.append("- **LINE_NUMBERS**: Write SEARCH and REPLACE as plain code, without line numbers.")
+    if "ERR|PLACEHOLDER" in error_msg:
+        hints.append(
+            "- **PLACEHOLDER**: REPLACE stands in for code with a comment such as `... existing code ...`. "
+            "Write every line, or shrink the edit so that code is not replaced."
+        )
+    if "ERR|DUPLICATE_LINES" in error_msg:
+        hints.append(
+            "- **DUPLICATE_LINES**: REPLACE repeats lines that follow SEARCH. "
+            "Add those lines to SEARCH, or remove them from REPLACE."
+        )
+    if "ERR|SYNTAX_ERROR" in error_msg:
+        hints.append(
+            "- **SYNTAX_ERROR**: The edited Python file would no longer parse. "
+            "Check indentation, brackets and quotes in the new code."
         )
     if "ERR|STALE_RANGE" in error_msg:
         hints.append(

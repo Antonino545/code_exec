@@ -242,7 +242,7 @@ class PanelMixin:
             "CREATE": c.GREEN, "TOUCH": c.GREEN, "MKDIR": c.GREEN,
             "APPEND": c.GREEN, "PREPEND": c.GREEN,
             "INSERT_BEFORE": c.GREEN, "INSERT_AFTER": c.GREEN,
-            "EDIT": c.AMBER, "EDIT_RANGE": c.AMBER, "PATCH": c.AMBER, "REPLACE_ALL": c.AMBER,
+            "EDIT": c.AMBER, "EDIT_RANGE": c.AMBER, "REPLACE_SYMBOL": c.AMBER, "PATCH": c.AMBER, "REPLACE_ALL": c.AMBER,
             "DELETE": c.RED,
             "MOVE": c.CYAN, "COPY": c.CYAN, "RENAME": c.CYAN,
             "CHMOD": c.CYAN, "COMMIT": c.CYAN,

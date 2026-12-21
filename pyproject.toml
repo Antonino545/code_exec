@@ -45,6 +45,8 @@ py-modules = [
     "code_exec_git",
     "code_exec_host",
     "code_exec_fuzzy_review",
+    "code_exec_guards",
+    "code_exec_symbols",
     "code_exec_errors",
     "code_exec_ops",
     "code_exec_preflight",

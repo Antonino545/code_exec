@@ -101,18 +101,43 @@ NO_PLAN_IS_ERROR = False
 # Block reading
 # --------------------------------------------------------------------------- #
 
-def _find_close(lines: list[str], start: int, closer: re.Pattern[str]) -> int:
-    """Index of the line that closes a block whose content begins at `start`, or -1."""
+def _at_boundary(lines: list[str], k: int) -> bool:
+    """True if what follows line `k` is something that can follow a closed block."""
+    for line in lines[k + 1:]:
+        s = line.strip()
+        if s and not s.startswith("#"):
+            return bool(
+                s.startswith(("```", "~~~"))
+                or s == "END_OF_FILE"
+                or _is_strict_command(s)
+                or _BOUNDARY_KEYWORD.match(s)
+                or _DIFF_OPEN.match(s)
+            )
+    return True
+
+
+def _find_close(lines: list[str], start: int, closer: re.Pattern[str], nested: bool = True) -> int:
+    """
+    Index of the line that closes a block whose content begins at `start`, or -1.
+    A `>>>` line can also be part of the content, so the closer is the first one followed by
+    a keyword, a command or the end. If none is, the first one wins.
+    """
     depth = 1
+    first = -1
     for k in range(start, len(lines)):
         line_str = lines[k].strip()
-        if _NEST_OPEN.match(line_str):
+        if nested and _NEST_OPEN.match(line_str):
             depth += 1
         elif closer.match(line_str):
-            depth -= 1
-            if depth == 0:
+            if depth > 1:
+                depth -= 1
+            elif _at_boundary(lines, k):
                 return k
-    return -1
+            elif first < 0:
+                first = k
+        elif first >= 0 and _is_strict_command(line_str):
+            break  # never swallow the next operation
+    return first
 
 
 def _read_delimited(lines: list[str], start: int) -> tuple[str, int]:
@@ -121,6 +146,9 @@ def _read_delimited(lines: list[str], start: int) -> tuple[str, int]:
     if k < 0:
         raise ValueError(f"Missing >>> for block opened at line {start}")
     return "\n".join(lines[start:k]), k + 1
+
+
+_BOUNDARY_KEYWORD = re.compile(r"^(?:SEARCH|REPLACE|MARKER|CONTENT|EXPECT)\s*:?\s*(?:<{1,5})?\s*$", re.IGNORECASE)
 
 
 def read_block(lines: list[str], i: int, inline_started: bool = False) -> tuple[str, int]:
@@ -183,7 +211,7 @@ def _try_diff_pair(lines: list[str], i: int, command: str) -> tuple[str, str, in
         return None
 
     start = j + 1
-    end = next((k for k in range(start, len(lines)) if _DIFF_CLOSE.match(lines[k].strip())), -1)
+    end = _find_close(lines, start, _DIFF_CLOSE, nested=False)
     if end < 0:
         raise ValueError(f"{command}: missing >>>> for block opened at line {j + 1}")
     sep = next((k for k in range(start, end) if _DIFF_SEP.match(lines[k].strip())), -1)
@@ -322,6 +350,18 @@ def _parse_instruction(lines: list[str], i: int) -> tuple[Operation, int]:
         i, replacement_inline = expect_keyword(lines, i, "REPLACE", command)
         replacement, i = read_block(lines, i, inline_started=replacement_inline)
         return Operation(command, (path, str(start), str(end)), expected, replacement), i
+    if command == "REPLACE_SYMBOL":
+        opener = _OPEN_SUFFIX.match(rest)
+        inline = bool(opener and opener.group(1))
+        target = (opener.group(1) if inline else rest).strip()
+        parts = target.split(None, 1)
+        if len(parts) == 1:
+            parts = target.split(":", 1)
+        if len(parts) != 2 or not parts[1].strip(": "):
+            raise ValueError("REPLACE_SYMBOL requires 'path:Symbol' (e.g. src/app.py:Store.total)")
+        path = _path(parts[0].rstrip(":"), for_existing=True)
+        content, i = read_block(lines, i, inline_started=inline)
+        return Operation(command, (path, parts[1].strip(": ")), content), i
     if command == "FETCH":
         # Supports:
         #   FETCH path

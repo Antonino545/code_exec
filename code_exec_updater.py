@@ -37,6 +37,8 @@ CORE_MODULES = [
     "code_exec_git.py",
     "code_exec_host.py",
     "code_exec_fuzzy_review.py",
+    "code_exec_guards.py",
+    "code_exec_symbols.py",
     "code_exec_errors.py",
     "code_exec_ops.py",
     "code_exec_preflight.py",

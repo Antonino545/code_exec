@@ -22,13 +22,16 @@ COMMAND path [<<< content >>>]
 
 **Keep it simple — pick the command this way:**
 1. New file → `CREATE`.
-2. Change existing code → `EDIT` with a short SEARCH (the default).
-3. Only if the same lines appear more than once, or the block is large → `EDIT_RANGE` with numbers from a `FETCH`.
-4. To check the result, end with `RUN python3 -m pytest -q` (or the project's own test command).
+2. Rewrite a whole function, method or class → `REPLACE_SYMBOL` (no SEARCH needed).
+3. Change a few lines → `EDIT` with a short SEARCH.
+4. Only if the same lines appear more than once, or the block is large → `EDIT_RANGE` with numbers from a `FETCH`.
+5. To check the result, end with `RUN python3 -m pytest -q` (or the project's own test command).
 
 - In `EDIT`, `REPLACE` overwrites only the lines in `SEARCH`. If `REPLACE` repeats an existing line that follows them, that line must be in `SEARCH` too, or it ends up duplicated.
 - `CREATE path <<< content >>>` — new file (fails if exists; use EDIT for existing)
 - `EDIT path` — modify existing file; one or more SEARCH/REPLACE pairs below
+- `REPLACE_SYMBOL path:Class.method <<< new declaration >>>` — replaces that whole declaration; send all of it, same name (Python, JS/TS, Java, C/C++/C#, Go, Rust, Swift, Kotlin, PHP, Scala, Dart, Ruby)
+- Never write `... existing code ...` or line numbers in new code; a SEARCH whose code differs from the file is refused
 - `EDIT_RANGE path start-end` — exact inclusive 1-based line range; requires EXPECT + REPLACE, fails if current lines changed
 - `REPLACE_ALL path` — same as EDIT but replaces every match
 - `APPEND|PREPEND path <<< content >>>`
@@ -38,6 +41,17 @@ COMMAND path [<<< content >>>]
 - `MOVE|COPY|RENAME src -> dst` (globs OK: `MOVE test* -> dest/`)
 - `RUN cmd` — direct test/check tools (`pytest`, `python3 -m unittest`, `ruff check`) run automatically. Installs, npm/pnpm/yarn scripts (including `npm test`), custom commands/curl, malformed quoting, and shell syntax require interactive terminal approval (`accept`), even with `--yes`; otherwise denied. Dangerous patterns remain forbidden.
 - `COMMIT type(scope): message` — last line only, after file ops
+
+## REPLACE_SYMBOL block (use it for whole functions and methods)
+
+**Rule: if your SEARCH would start at a `def` / `function` / method line and cover its whole body, do not use EDIT. Use REPLACE_SYMBOL and write the function once.**
+
+```
+REPLACE_SYMBOL src/store.py:Store.total <<<
+def total(self, items):
+    return sum(item.price * item.qty for item in items)
+>>>
+```
 
 ## EDIT block (pick ONE style, never mix)
 

@@ -7,6 +7,7 @@ import hashlib
 import re
 from pathlib import Path
 
+from code_exec_symbols import find_symbols
 from code_exec_fs import read_text, safe_path
 from code_exec_host import _project_root, set_clipboard, set_clipboard_file
 from code_exec_types import OpError, Operation
@@ -16,6 +17,11 @@ def _find_symbol_range(target_path: Path, content: str, symbol: str) -> tuple[in
     """Finds start/end lines (1-indexed) and kind for a function or class symbol."""
     suffix = target_path.suffix.lower()
     clean_sym = symbol.strip()
+
+    # 0. The same finder REPLACE_SYMBOL uses, so both agree on where a symbol starts and ends
+    found = find_symbols(target_path.name, content, clean_sym)
+    if found:
+        return found[0].start + 1, found[0].end + 1, found[0].name
 
     # 1. Python AST resolution
     if suffix == ".py":
