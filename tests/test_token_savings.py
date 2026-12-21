@@ -66,14 +66,6 @@ class TokenSavingsTests(unittest.TestCase):
             (root / "pkg/m.py").write_text("def f():\n    pass\n" * 30)
             self.assertIn("FETCH pkg/m.py:", generate_skeleton(root / "pkg/m.py", root=root))
 
-    def test_skill_matches_instructions(self):
-        repo = Path(__file__).resolve().parent.parent
-        skill = (repo / "skills/code-exec/SKILL.md").read_text(encoding="utf-8")
-        _, header, body = skill.split("---\n", 2)
-        self.assertIn("name: code-exec", header)
-        self.assertEqual(body.lstrip("\n"), (repo / "code_exec_instructions.md").read_text(encoding="utf-8"),
-                         "Edit code_exec_instructions.md, then run: python3 scripts/build_skill.py")
-
     def test_command_line_numbers_match_the_menu(self):
         with tempfile.TemporaryDirectory() as tmp, patch.object(code_exec, "ui", MagicMock()), \
              patch.object(code_exec, "set_clipboard") as copy, patch.object(code_exec, "undo_last_run", return_value=(True, "ok")) as undo, \

@@ -10,7 +10,7 @@
  1. Export Context          2. Copy Prompt             3. Chat with AI          4. Run code-exec
  ┌──────────────────────┐   ┌──────────────────────┐   ┌───────────────────┐    ┌────────────────┐
  │  code-exec bundle    │─> │ code-exec -p         │─> │ Paste/attach into │ ──>│   code-exec    │
- │  (auto-copied! 📋)   │   │ (or -p --short)      │   │ AI chat (Cmd+V)   │    │  (apply plan)  │
+ │  (auto-copied! 📋)   │   │                      │   │ AI chat (Cmd+V)   │    │  (apply plan)  │
  └──────────────────────┘   └──────────────────────┘   └───────────────────┘    └────────────────┘
 ```
 
@@ -25,8 +25,6 @@
 2. **Give your AI the instructions.** Install the skill once ([Gemini skill](https://gemini.google.com/customize/skills/d/18Cfp-WdiZdsnApekEtNapHo61Mf5gkR9?usp=sharing), or [`SKILL.md`](skills/code-exec/SKILL.md) for Claude) and skip this step, or copy them to your clipboard:
    ```bash
    code-exec -p
-   # Or for smaller/local models:
-   code-exec -p --short
    ```
 3. **Send to your AI model**:
    Paste the instructions and attach `PROJECT_CONTEXT.md` (or paste with `Cmd+V`) into chat (works with Claude, ChatGPT, Gemini, DeepSeek, and local LLMs), then ask for changes or features.
@@ -68,12 +66,12 @@ In `auto` mode:
 
 - **Runs without asking:** file changes that `code-exec undo` can restore, and recognised tests, linters and builds.
 - **Asks:** network and package installs, commands that delete, move or rewrite files, git changes, unrecognised commands, shell syntax, folder deletes, and edits to files tools run automatically (`.husky/`, `.envrc`, `.code-exec-verify`, ...).
-- **Commits** the plan's `COMMIT` on its own, unless the repository has git hooks. It never pushes.
+- **Never commits on its own:** a plan's `COMMIT` always asks first, and `--yes` leaves it uncommitted. It never pushes.
 - **Watch mode** applies safe changes from any plan you copy, so use `--mode ask` if you copy plans you have not read.
 
 Commands that run without asking are sandboxed: no network, writes only to the project and temp folders, no access to credential folders such as `~/.ssh`. This needs `sandbox-exec` (macOS) or `bwrap` (Linux); without it, and on Windows, they ask. A sandboxed command can still change files inside the project, and `undo` does not reverse that.
 
-Forbidden commands and protected files stay blocked in every mode. "Don't ask again" is offered only for unrecognised commands, is saved per project in `~/.config/code_exec/settings.json`, and matches the exact command line. `--yes` skips plan confirmation only; it does not approve risky `RUN` commands.
+Forbidden commands and protected files stay blocked in every mode. "Don't ask again" is offered only for unrecognised commands, is saved per project in `~/.config/code_exec/settings.json`, and matches the exact command line. `--yes` skips plan confirmation only; it does not approve risky `RUN` commands or commit.
 
 ---
 
@@ -109,8 +107,7 @@ To avoid sending entire multi-megabyte repositories to an LLM:
 | Revert the previous run | `code-exec undo` |
 | Export single-file context bundle (auto-copies) | `code-exec bundle` (or `-b`) |
 | Export context folder structure | `code-exec export-context` |
-| Copy AI prompt (standard) | `code-exec -p` |
-| Copy AI prompt (compact for small LLMs) | `code-exec -p --short` |
+| Copy AI prompt | `code-exec -p` |
 | Copy AI instructions with file tree | `code-exec -p --with-tree` |
 | Generate Git commit prompt | `code-exec -c` |
 | Read plan from file or stdin | `code-exec --file plan.txt` |

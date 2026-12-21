@@ -364,10 +364,9 @@ class PanelMixin:
         return _DIV + label
 
     def _card(self, title: str, kind: str, lines: list[str], wide: bool = False, file=None) -> None:
-        """Standard message card: blank line, titled panel, blank line."""
+        """Standard message card: titled panel with compact spacing."""
         c = self.palette
         border = {"err": c.RED, "warn": c.AMBER}.get(kind)
-        print(file=file)
         self.render_panel(
             title=self._title(title, kind),
             lines=lines,
@@ -375,7 +374,6 @@ class PanelMixin:
             max_cols=self.WIDE_COLS if wide else self.MAX_COLS,
             file=file,
         )
-        print(file=file)
 
     def _diff_line(self, line: str) -> str:
         c = self.palette

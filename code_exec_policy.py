@@ -171,21 +171,6 @@ def file_risk(op: Operation, root: Path) -> str:
     return ""
 
 
-def has_git_hooks(root: Path) -> bool:
-    """Committing would run hooks, which execute project code outside the sandbox."""
-    try:
-        # Honours core.hooksPath (local or global) and linked worktrees.
-        found = subprocess.run(["git", "rev-parse", "--git-path", "hooks"], cwd=root,
-                               capture_output=True, text=True, timeout=5)
-    except (OSError, subprocess.SubprocessError):
-        return True  # cannot tell, so do not commit silently
-    if found.returncode != 0:
-        return False  # not a git repository: nothing to commit
-    hooks = root / found.stdout.strip()
-    names = ("pre-commit", "prepare-commit-msg", "commit-msg", "post-commit")
-    return any((hooks / name).is_file() for name in names)
-
-
 @dataclass
 class Assessment:
     """What a plan needs the user to approve."""

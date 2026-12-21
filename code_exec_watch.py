@@ -20,7 +20,7 @@ from code_exec_parser import (
     parse_operations,
 )
 from code_exec_types import OpError
-from code_exec_policy import assess, file_risk, has_git_hooks
+from code_exec_policy import assess
 from code_exec_sandbox import sandbox_available
 from code_exec_settings import allowed_commands, remember_commands
 
@@ -222,10 +222,6 @@ def watch_clipboard(
                 if answer == "always":
                     remember_commands(root, needs.rememberable)
             auto_args = {"mode": mode, "approved": approved, "remembered": remembered}
-            safe_commit = not any(op.command != "RUN" and file_risk(op, root) for op in operations)
-            auto_commit = unattended or (safe_commit and not has_git_hooks(root))
-        else:
-            auto_commit = True
 
         # Apply straight away with --yes, or in auto mode once anything risky is approved
         if unattended or mode == "auto":
@@ -234,7 +230,7 @@ def watch_clipboard(
                     operations,
                     args.timeout,
                     no_commit=args.no_commit,
-                    auto_commit=auto_commit,
+                    ask_commit=not unattended,
                     dry_run=args.dry_run,
                     match_cache=match_cache,
                     verify_cmd=getattr(args, "verify", None),
@@ -271,7 +267,6 @@ def watch_clipboard(
                         operations,
                         args.timeout,
                         no_commit=args.no_commit,
-                        auto_commit=False,
                         dry_run=args.dry_run,
                         match_cache=match_cache,
                         verify_cmd=getattr(args, "verify", None),

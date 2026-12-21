@@ -28,7 +28,7 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 from code_exec_ui import ui
-from code_exec_policy import assess, file_risk, has_git_hooks
+from code_exec_policy import assess
 from code_exec_sandbox import sandbox_available
 from code_exec_settings import (
     MODES,
@@ -49,7 +49,7 @@ from code_exec_parser import (  # noqa: F401 (re-export)
     set_clipboard,
     set_clipboard_file,
 )
-from code_exec_fs import undo_last_run
+from code_exec_fs import peek_undo, undo_last_run
 import code_exec_execution as _execution
 
 # Plan workflow lives in a separate module; these names remain imported here
@@ -79,6 +79,19 @@ from code_exec_execution import (  # noqa: F401 (re-export)
 )
 
 
+def _undo(assume_yes: bool) -> int:
+    """Revert the newest backup, after showing what it touches."""
+    pending = peek_undo()
+    if pending and not assume_yes and not ui.confirm_undo(*pending):
+        ui.cancelled()
+        return 0
+    success, msg = undo_last_run()
+    if success:
+        ui.undo_success(msg)
+        return 0
+    return fail(msg)
+
+
 def _main_impl(argv=None) -> int:
     global ROOT
     for stream in (sys.stdout, sys.stderr):
@@ -104,7 +117,7 @@ def _main_impl(argv=None) -> int:
     parser.add_argument("-c", "--commit-prompt", "--docommit", dest="commit_prompt", action="store_true",
                         help="Copy git diff prompt to clipboard for AI commit message generation")
     parser.add_argument("-p", "--prompt", "--copy-instructions", dest="prompt", action="store_true",
-                        help="Copy code_exec_instructions.md to the clipboard for your AI prompt")
+                        help="Copy the AI instructions (SKILL.md) to the clipboard")
     parser.add_argument("--export-context", "--export-concet", "--export-plan", "--context", dest="export_plan", action="store_true",
                         help="Export a clean project folder (context) excluding temp/caches with file and token counts")
     parser.add_argument("--ignore-file", default=".code-exec-ignore",
@@ -139,8 +152,6 @@ def _main_impl(argv=None) -> int:
                         help="With -p: append current project file tree to the copied instructions")
     parser.add_argument("--verbose", "-v", action="store_true",
                         help="Show which matching tier was used for each SEARCH block")
-    parser.add_argument("--short", action="store_true",
-                        help="With -p: copy the compact instructions (for small/local models)")
     parser.add_argument("-V", "--version", action="store_true",
                         help="Show program's version number and exit")
     parser.add_argument("-C", "--project-dir", dest="project_dir", default=None,
@@ -207,11 +218,7 @@ def _main_impl(argv=None) -> int:
         ui.open_web_guide()
         return 0
     elif args.action == "undo":
-        success, msg = undo_last_run()
-        if success:
-            ui.undo_success(msg)
-            return 0
-        return fail(msg)
+        return _undo(args.yes)
     elif args.action in {"commit-prompt", "docommit", "commit"}:
         args.commit_prompt = True
         args.action = None
@@ -248,10 +255,6 @@ def _main_impl(argv=None) -> int:
             return 0
         except Exception as exc:
             return fail(f"Fetch failed: {exc}")
-    elif args.action in {"9", "short-prompt"}:
-        args.prompt = True
-        args.short = True
-        args.action = None
     elif args.action == "mode":
         interactive = sys.stdin.isatty()
         if args.subarg:
@@ -339,11 +342,7 @@ def _main_impl(argv=None) -> int:
             from code_exec_updater import update_code_exec
             return 0 if update_code_exec() else 1
         elif choice in {"6", "undo"}:
-            success, msg = undo_last_run()
-            if success:
-                ui.undo_success(msg)
-                return 0
-            return fail(msg)
+            return _undo(args.yes)
         elif choice in {"7", "c", "commit", "commit-prompt", "docommit"}:
             args.commit_prompt = True
         elif choice in {"8", "export-context", "export-concet", "context", "export-plan", "plan-export", "plan-only"}:
@@ -353,9 +352,6 @@ def _main_impl(argv=None) -> int:
         elif choice in {"b", "bundle", "pack", "outline", "digest"}:
             args.export_plan = True
             args.bundle = True
-        elif choice in {"9", "short-prompt"}:
-            args.prompt = True
-            args.short = True
         elif choice == "m":
             chosen = MODES[(MODES.index(mode) + 1) % len(MODES)]
             if not save_mode(chosen):
@@ -478,12 +474,13 @@ def _main_impl(argv=None) -> int:
         return 0
 
     if args.prompt:
-        filename = "code_exec_instructions_short.md" if getattr(args, "short", False) else "code_exec_instructions.md"
-        instructions_path = Path(__file__).resolve().parent / filename
+        instructions_path = Path(__file__).resolve().parent / "skills" / "code-exec" / "SKILL.md"
         if not instructions_path.is_file():
             return fail(f"Instructions file not found: {instructions_path.name} (checked {instructions_path.parent})")
         try:
             content = instructions_path.read_text(encoding="utf-8")
+            if content.startswith("---\n"):  # skill front matter is not part of the prompt
+                content = content.split("---\n", 2)[2].lstrip("\n")
             if getattr(args, "with_tree", False):
                 # Build a compact project file tree and append it to the instructions
                 tree_lines: list[str] = []
@@ -595,7 +592,7 @@ def _main_impl(argv=None) -> int:
         ui.show_diff(diff_text)
 
     if args.dry_run:
-        return apply_plan(operations, args.timeout, no_commit=True, auto_commit=True, dry_run=True, match_cache=match_cache)
+        return apply_plan(operations, args.timeout, no_commit=True, dry_run=True, match_cache=match_cache)
 
     is_pure_fetch = all(op.command == "FETCH" for op in operations)
     if args.verify and not sandbox_ok:
@@ -615,13 +612,7 @@ def _main_impl(argv=None) -> int:
         if answer == "always" and not remember_commands(ROOT, needs.rememberable):
             ui.warn("Could not save that choice; you will be asked again next time.")
 
-    # auto mode commits on its own, unless that would run hooks or autorun edits.
-    auto_commit = args.yes or (
-        mode == "auto"
-        and not any(op.command != "RUN" and file_risk(op, ROOT) for op in operations)
-        and not has_git_hooks(ROOT)
-    )
-    return apply_plan(operations, args.timeout, no_commit=args.no_commit, auto_commit=auto_commit,
+    return apply_plan(operations, args.timeout, no_commit=args.no_commit, ask_commit=not args.yes,
                       match_cache=match_cache, verify_cmd=args.verify,
                       mode=mode, approved=approved, remembered=remembered)
 

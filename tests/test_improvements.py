@@ -50,17 +50,12 @@ class TestImprovements(unittest.TestCase):
         self.assertEqual(code_short, 0)
         self.assertEqual(buf_short.getvalue().strip(), "code-exec 1.3.0")
 
-    def test_short_prompt_file_selection(self):
-        """Verify that --short loads code_exec_instructions_short.md."""
+    def test_prompt_copies_skill_without_front_matter(self):
         copied = {}
-
-        def mock_set_clipboard(text: str):
-            copied["content"] = text
-
-        with patch("code_exec.set_clipboard", side_effect=mock_set_clipboard):
-            code = main(["-p", "--short"])
-            self.assertEqual(code, 0)
-            self.assertIn("compact edition", copied.get("content", ""))
+        with patch("code_exec.set_clipboard", side_effect=lambda text: copied.update(content=text)):
+            self.assertEqual(main(["-p"]), 0)
+        self.assertTrue(copied["content"].startswith("#"), copied["content"][:80])
+        self.assertNotIn("name: code-exec", copied["content"])
 
     def test_preflight_wildcard_and_regex_move(self):
         """Verify preflight does not crash on wildcard or regex MOVE / COPY patterns."""
@@ -126,18 +121,6 @@ class TestImprovements(unittest.TestCase):
         with patch("sys.stdin", io.StringIO("DELETE sample.txt\n")):
             code = main(["-C", str(self.test_root), "--check", "--file", "-"])
             self.assertEqual(code, 0)
-
-    def test_ui_menu_option_9(self):
-        """Verify that menu option 9 maps to short-prompt."""
-        with patch.object(ui, "prompt_choice", return_value="9"), \
-             patch.object(ui, "interactive_menu", return_value="9"):
-            copied = {}
-            with patch("code_exec.set_clipboard", side_effect=lambda txt: copied.update(val=txt)):
-                with patch("sys.stdin.isatty", return_value=True):
-                    # Passing no arguments invokes the interactive menu
-                    code = main([])
-                    self.assertEqual(code, 0)
-                    self.assertIn("compact edition", copied.get("val", ""))
 
     def test_ui_menu_options_bundle_and_theme(self):
         """Verify that menu options 'b' and 't' work properly."""
@@ -792,7 +775,7 @@ class TestImprovements(unittest.TestCase):
              patch("code_exec_fs.BACKUP_ROOT", self.test_root / ".code_exec" / "backups"), \
              patch("code_exec_execution.ROOT", self.test_root), \
              patch("code_exec_execution.set_clipboard", side_effect=lambda txt: copied.update(val=txt)):
-            rc = apply_plan(ops, timeout=10, no_commit=True, auto_commit=False)
+            rc = apply_plan(ops, timeout=10, no_commit=True)
 
         self.assertEqual(rc, 0)
         summary = copied.get("val", "")

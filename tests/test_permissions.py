@@ -10,7 +10,7 @@ from unittest.mock import MagicMock, patch
 
 import code_exec
 import code_exec_settings as settings
-from code_exec_policy import ALLOW, REMEMBER, RISKY, assess, classify_command, has_git_hooks
+from code_exec_policy import ALLOW, REMEMBER, RISKY, assess, classify_command
 from code_exec_sandbox import sandbox_available
 from code_exec_types import OpError, Operation
 
@@ -82,12 +82,6 @@ class AssessTests(ProjectCase):
         self.assertEqual(self.asks(Operation("RUN", ("python3 script.py",)), remembered=remembered), [])
         self.assertEqual(self.asks(Operation("RUN", ("python3 script.py --force",)), remembered=remembered),
                          ["RUN python3 script.py --force"])
-
-    def test_git_hooks_are_detected(self):
-        os.system(f'git init -q "{self.root}"')
-        self.assertFalse(has_git_hooks(self.root))
-        (self.root / ".git" / "hooks" / "pre-commit").write_text("#!/bin/sh\n")
-        self.assertTrue(has_git_hooks(self.root))
 
 
 class ModeSettingTests(ProjectCase):
