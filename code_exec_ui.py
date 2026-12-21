@@ -106,6 +106,9 @@ class TerminalUI(PromptMixin, MessageMixin, PanelMixin):
             return f"{args[0]}{range_info}", "", 0, 0
         if cmd == "CREATE":
             add = self._line_count(op.data)
+        elif cmd == "REPLACE_SYMBOL":
+            add = self._line_count(op.data)
+            target = f"{target} {args[1]}"
         elif cmd in {"EDIT", "EDIT_RANGE", "REPLACE_ALL"}:
             rem, add = self._line_count(op.data), self._line_count(op.extra)
             if cmd == "EDIT_RANGE" and len(args) >= 3:

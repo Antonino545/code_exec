@@ -35,8 +35,8 @@ class LongSearchSafetyTests(unittest.TestCase):
     def test_a_short_approximate_match_is_never_reported_as_exact(self):
         needle = self.lines[5:25]
         needle[10] = "value_x = remembered_wrong()"
-        match = find_unique(self.doc, "\n".join(needle), "SEARCH", "f.py")
-        self.assertIn("% similarity", match.note)
+        with self.assertRaisesRegex(OpError, "content differs"):
+            find_unique(self.doc, "\n".join(needle), "SEARCH", "f.py")
 
 
 if __name__ == "__main__":

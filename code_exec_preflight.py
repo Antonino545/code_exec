@@ -8,6 +8,7 @@ from code_exec_ui import ui
 from code_exec_types import OpError, Operation, Unverifiable
 from code_exec_sandbox import validate_run_command
 from code_exec_fs import VirtualFS, read_text, safe_path
+from code_exec_guards import check_python_syntax
 from code_exec_host import _project_root
 from code_exec_ops import execute
 
@@ -36,7 +37,7 @@ def check_paths(op: Operation) -> None:
             continue
         if idx == 0 and op.command in {"MOVE", "COPY"} and value.startswith("regex:"):
             continue
-        if op.command in {"FETCH", "CHMOD", "EDIT_RANGE"} and idx > 0:
+        if op.command in {"FETCH", "CHMOD", "EDIT_RANGE", "REPLACE_SYMBOL"} and idx > 0:
             continue
         safe_path(value, follow_leaf=(op.command != "FETCH"))
 
@@ -62,7 +63,7 @@ def generate_plan_diff(operations: list[Operation], _match_cache: dict | None = 
                 execute(op, vfs, _match_cache=_match_cache)
             except Exception:
                 pass
-        elif cmd in {"EDIT", "EDIT_RANGE", "INSERT_BEFORE", "INSERT_AFTER", "APPEND", "PREPEND", "REPLACE_ALL", "PATCH"}:
+        elif cmd in {"EDIT", "EDIT_RANGE", "REPLACE_SYMBOL", "INSERT_BEFORE", "INSERT_AFTER", "APPEND", "PREPEND", "REPLACE_ALL", "PATCH"}:
             target = op.args[0]
             try:
                 target_path = safe_path(target)
@@ -146,7 +147,7 @@ def preflight(operations: list[Operation]) -> tuple[str | None, int, dict]:
         elif op.command not in {"RUN", "COMMIT"}:
             args_to_check = []
             for idx, path_arg in enumerate(op.args):
-                if op.command in {"FETCH", "CHMOD", "EDIT_RANGE"} and idx > 0:
+                if op.command in {"FETCH", "CHMOD", "EDIT_RANGE", "REPLACE_SYMBOL"} and idx > 0:
                     continue
                 if idx == 0 and op.command in {"MOVE", "COPY"} and (any(ch in path_arg for ch in ("*", "?", "[")) or path_arg.startswith("regex:")):
                     continue
@@ -156,7 +157,7 @@ def preflight(operations: list[Operation]) -> tuple[str | None, int, dict]:
                 history = file_history.setdefault(path_str, [])
                 if op.command == "CREATE" and "CREATE" in history:
                     raise OpError(f"Operation {number} ({describe_operation(op)}){_loc(op)}: ERR|CONFLICTING_OPERATIONS|{path_arg} - multiple CREATE commands for same file")
-                if op.command in {"EDIT", "EDIT_RANGE", "APPEND", "PREPEND", "INSERT_BEFORE", "INSERT_AFTER", "REPLACE_ALL", "CHMOD", "PATCH"}:
+                if op.command in {"EDIT", "EDIT_RANGE", "REPLACE_SYMBOL", "APPEND", "PREPEND", "INSERT_BEFORE", "INSERT_AFTER", "REPLACE_ALL", "CHMOD", "PATCH"}:
                     if "DELETE" in history:
                         raise OpError(f"Operation {number} ({describe_operation(op)}){_loc(op)}: ERR|CONFLICTING_OPERATIONS|{path_arg} - attempting to operate on a file that was DELETED in the same plan")
                 history.append(op.command)
@@ -177,6 +178,10 @@ def preflight(operations: list[Operation]) -> tuple[str | None, int, dict]:
             raise OpError(
                 f"Operation {number} ({describe_operation(op)}){_loc(op)}: {exc}"
             ) from None
+
+    # A deferred plan is only half simulated, so apply_plan checks the finished files.
+    if reason is None:
+        check_python_syntax(vfs)
 
     return reason, (len(operations) - trigger if reason else 0), match_cache
 
