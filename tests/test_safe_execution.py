@@ -11,12 +11,12 @@ from contextlib import ExitStack
 from pathlib import Path
 from unittest.mock import MagicMock, patch
 
-import code_exec
-import code_exec_execution as execution
-import code_exec_fs as filesystem
-import code_exec_types as types
-from code_exec_sandbox import build_sandboxed_command, validate_run_command
-from code_exec_types import CommandFailed, MatchResult, OpError, Operation
+import code_exec.cli as code_exec
+import code_exec.runtime.execution as execution
+import code_exec.io.fs as filesystem
+import code_exec.core.types as types
+from code_exec.runtime.sandbox import build_sandboxed_command, validate_run_command
+from code_exec.core.types import CommandFailed, MatchResult, OpError, Operation
 
 
 class SafeExecutionTests(unittest.TestCase):
@@ -35,8 +35,8 @@ class SafeExecutionTests(unittest.TestCase):
         self.contexts.enter_context(patch.object(filesystem, "BACKUP_ROOT", self.backups))
         self.contexts.enter_context(patch.object(execution, "ui", MagicMock()))
         self.contexts.enter_context(patch.object(filesystem, "ui", MagicMock()))
-        self.clipboard = self.contexts.enter_context(patch("code_exec.set_clipboard"))
-        self.contexts.enter_context(patch("code_exec_parser.set_clipboard"))
+        self.clipboard = self.contexts.enter_context(patch("code_exec.cli.set_clipboard"))
+        self.contexts.enter_context(patch("code_exec.plan.parser.set_clipboard"))
 
     def prompt(self):
         return self.clipboard.call_args.args[0]
@@ -121,7 +121,7 @@ class SafeExecutionTests(unittest.TestCase):
                 self.assertTrue(validate_run_command(command))
 
     def test_windows_shell_expansion_requires_approval(self):
-        with patch("code_exec_sandbox.sys.platform", "win32"):
+        with patch("code_exec.runtime.sandbox.sys.platform", "win32"):
             for command in ("git status %EXTRA%", "git status !EXTRA!", "git status ^& echo unexpected"):
                 with self.subTest(command=command):
                     self.assertTrue(validate_run_command(command))
@@ -135,7 +135,7 @@ class SafeExecutionTests(unittest.TestCase):
     def test_sandbox_wraps_the_entire_approved_shell_expression(self):
         command = "python script.py; printf 'second command'"
         for platform in ("linux", "darwin"):
-            with self.subTest(platform=platform), patch("code_exec_sandbox.sys.platform", platform):
+            with self.subTest(platform=platform), patch("code_exec.runtime.sandbox.sys.platform", platform):
                 wrapped, _ = build_sandboxed_command(command, True)
                 tokens = shlex.split(wrapped)
                 self.assertEqual(tokens[-3:], ["/bin/sh", "-c", command])

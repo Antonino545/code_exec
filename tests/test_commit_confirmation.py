@@ -5,10 +5,10 @@ import unittest
 from pathlib import Path
 from unittest.mock import patch
 
-import code_exec_execution as execution
-import code_exec
-import code_exec_fs as filesystem
-from code_exec_types import Operation
+import code_exec.runtime.execution as execution
+import code_exec.cli as code_exec
+import code_exec.io.fs as filesystem
+from code_exec.core.types import Operation
 
 
 class CommitConfirmationTests(unittest.TestCase):

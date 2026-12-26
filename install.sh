@@ -29,10 +29,15 @@ if [ "$PY_MAJOR" -lt 3 ] || [ "$PY_MAJOR" -eq 3 -a "$PY_MINOR" -lt 9 ]; then
     exit 1
 fi
 
-# 2. Acquire or link repository source
-if [ -f "./code_exec.py" ]; then
-    INSTALL_DIR="$(pwd)"
-    echo -e "${GREEN}✓${RESET} Detected local repository at ${BOLD}$INSTALL_DIR${RESET}"
+# 2. Get the published version
+# The command gets its own copy, so editing a checkout cannot break it. --dev runs the checkout itself.
+if [ "${1:-}" = "--dev" ]; then
+    INSTALL_DIR="$(cd "$(dirname "$0")" && pwd)"
+    if [ ! -f "$INSTALL_DIR/code_exec.py" ]; then
+        echo -e "${RED}Error: --dev must be run from a code_exec checkout: ./install.sh --dev${RESET}" >&2
+        exit 1
+    fi
+    echo -e "${AMBER}!${RESET} Development install: code-exec runs directly from ${BOLD}$INSTALL_DIR${RESET}"
 else
     if [ -d "$INSTALL_DIR/.git" ]; then
         echo -e "${CYAN}●${RESET} Updating existing installation in ${BOLD}$INSTALL_DIR${RESET}..."

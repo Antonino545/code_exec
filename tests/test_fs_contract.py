@@ -4,7 +4,7 @@ import unittest
 from pathlib import Path
 from unittest.mock import patch
 
-import code_exec_fs as filesystem
+import code_exec.io.fs as filesystem
 
 
 class FilesystemContractTests(unittest.TestCase):

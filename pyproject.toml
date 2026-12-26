@@ -21,46 +21,18 @@ classifiers = [
 dependencies = []
 
 [project.scripts]
-code-exec = "code_exec:main"
+code-exec = "code_exec.cli:main"
 
 [tool.setuptools]
-py-modules = [
+packages = [
     "code_exec",
-    "code_exec_serve",
-    "code_exec_fs",
-    "code_exec_matcher",
-    "code_exec_parser",
-    "code_exec_plan_export",
-    "code_exec_sandbox",
-    "code_exec_types",
-    "code_exec_ui",
-    "code_exec_ui_base",
-    "code_exec_ui_notify",
-    "code_exec_ui_prompts",
-    "code_exec_ui_messages",
-    "code_exec_updater",
-    "code_exec_completions",
-    "code_exec_watch",
-    "code_exec_execution",
-    "code_exec_fetch",
-    "code_exec_git",
-    "code_exec_host",
-    "code_exec_fuzzy_review",
-    "code_exec_guards",
-    "code_exec_symbols",
-    "code_exec_errors",
-    "code_exec_ops",
-    "code_exec_preflight",
-    "code_exec_plan_syntax",
-    "code_exec_clipboard",
-    "code_exec_sanitize",
-    "code_exec_extract",
-    "code_exec_similarity",
-    "code_exec_patch",
-    "code_exec_policy",
-    "code_exec_settings",
-    "code_exec_ui_keys",
+    "code_exec.core",
+    "code_exec.io",
+    "code_exec.plan",
+    "code_exec.runtime",
+    "code_exec.ui",
 ]
+package-dir = {"" = "src"}
 
 [tool.setuptools.package-data]
 "*" = ["*.md"]

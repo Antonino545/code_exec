@@ -11,8 +11,8 @@ import unittest
 from pathlib import Path
 from unittest.mock import patch
 
-import code_exec_matcher as matcher
-from code_exec import (
+import code_exec.plan.matcher as matcher
+from code_exec.cli import (
     AUDIT_FUZZY_RESOLUTIONS,
     execute,
     generate_plan_diff,
@@ -20,8 +20,8 @@ from code_exec import (
     preflight,
     validate_fuzzy_replacement_safety,
 )
-from code_exec_fs import RealFS
-from code_exec_matcher import (
+from code_exec.io.fs import RealFS
+from code_exec.plan.matcher import (
     CONFIDENT_THRESHOLD,
     RESOLVER_THRESHOLD,
     _find_high_similarity_candidates,
@@ -29,8 +29,8 @@ from code_exec_matcher import (
     _semantic_similarity,
     find_unique,
 )
-from code_exec_types import ROOT, FuzzyCandidate, MatchResult, OpError, Operation
-from code_exec_ui import ui
+from code_exec.core.types import ROOT, FuzzyCandidate, MatchResult, OpError, Operation
+from code_exec.ui.terminal import ui
 
 
 class TestFuzzyResolverIntelligenceAndSafety(unittest.TestCase):

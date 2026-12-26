@@ -12,6 +12,11 @@ const REQUESTS = {
     timeout: 60000,
     body: (message) => ({ job_id: String(message.jobId), message: String(message.message) }),
   },
+  CODE_EXEC_STOP: {
+    path: "/stop",
+    timeout: 8000,
+    body: (message) => ({ job_id: String(message.jobId) }),
+  },
 };
 
 function readPort() {

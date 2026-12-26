@@ -1,16 +1,16 @@
 import unittest
 
-from code_exec_guards import (
+from code_exec.plan.guards import (
     check_python_syntax,
     reject_already_applied,
     reject_duplicated_tail,
     reject_placeholders,
     strip_line_numbers,
 )
-from code_exec_matcher import find_unique
-import code_exec_matcher as matcher
-from code_exec_parser import parse_operations
-from code_exec_types import OpError
+from code_exec.plan.matcher import find_unique
+import code_exec.plan.matcher as matcher
+from code_exec.plan.parser import parse_operations
+from code_exec.core.types import OpError
 
 DOC = "\n".join([
     "def pay(user, amount):",

@@ -519,6 +519,10 @@ summary.ce-run-head:hover { background: var(--ce-hover); }
 .ce-commit-message:focus { border-color: var(--ce-accent); }
 .ce-commit-note { flex-basis: 100%; }
 .ce-commit-note:empty { display: none; }
+.ce-commit-info { color: var(--ce-muted); }
+.ce-commit-files { flex-basis: 100%; color: var(--ce-muted); }
+.ce-commit-files summary { cursor: pointer; }
+.ce-commit-files pre { max-height: 180px; margin: 6px 0 0; overflow: auto; font-size: 12px; }
 
 /* In Gemini's message box, beside "+". */
 .ce-folder-chip {
@@ -631,4 +635,12 @@ summary.ce-run-head:hover { background: var(--ce-hover); }
   .ce-bridge-wrap.is-streaming .ce-logo,
   .ce-run-spinner::before { animation: none; }
   .ce-bridge-op-toggle .ce-icon { transition: none; }
+}
+.ce-op-commit {
+  background: color-mix(in srgb, var(--ce-violet) 16%, transparent);
+  color: var(--ce-violet);
+}
+.ce-bridge-op-commit-row {
+  border-left: 3px solid var(--ce-violet);
+  background: color-mix(in srgb, var(--ce-violet) 6%, transparent);
 }

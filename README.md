@@ -38,9 +38,11 @@ Run via `curl`:
 curl -fsSL https://raw.githubusercontent.com/Antonino545/code_exec/main/install.sh | bash
 ```
 
-Or from a local clone of this repository:
+The command runs from its own folder, `~/.code_exec_app`, so editing or breaking a clone of this repository never affects it. Run `code-exec update` when you want the latest published version.
+
+To run the command directly from your clone instead:
 ```bash
-./install.sh
+./install.sh --dev
 ```
 
 #### Windows (PowerShell)
@@ -49,9 +51,9 @@ Run via `irm`:
 irm https://raw.githubusercontent.com/Antonino545/code_exec/main/install.ps1 | iex
 ```
 
-Or from a local clone:
+To run the command directly from your clone instead:
 ```powershell
-powershell -ExecutionPolicy Bypass -File .\install.ps1
+powershell -ExecutionPolicy Bypass -File .\install.ps1 -Dev
 ```
 
 ---
@@ -227,7 +229,7 @@ The AI can analyze and explain its reasoning in plain text outside the code bloc
 
 ## Intelligent Matching Engine
 
-The search and replace engine (`code_exec_matcher.py`) executes through an 8-tier fallback pipeline to handle formatting drift without false positives:
+The search and replace engine (`src/code_exec/plan/matcher.py`) executes through an 8-tier fallback pipeline to handle formatting drift without false positives:
 
 1. **Exact Substring Match**: Verifies byte-for-byte fidelity.
 2. **Trailing Whitespace / CRLF Tolerance**: Normalizes line-end discrepancies and trailing space.

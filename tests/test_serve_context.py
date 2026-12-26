@@ -2,7 +2,7 @@ import tempfile
 import unittest
 from pathlib import Path
 
-from code_exec_serve import _MAX_PROJECT_CONTEXT_BYTES, _is_extension_request, _read_project_context
+from code_exec.runtime.serve import _MAX_PROJECT_CONTEXT_BYTES, _is_extension_request, _read_project_context
 
 
 class ProjectContextBundleTests(unittest.TestCase):

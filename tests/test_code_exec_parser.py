@@ -6,8 +6,8 @@ Run with:  python3 -m unittest test_code_exec_parser
 """
 import unittest
 
-import code_exec_parser as p
-from code_exec_types import OpError
+import code_exec.plan.parser as p
+from code_exec.core.types import OpError
 
 p.PRINT_WARNINGS = False
 

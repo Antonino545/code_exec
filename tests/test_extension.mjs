@@ -101,6 +101,49 @@ function makeDocument({
   return { doc, composer, sendButton, fileInput };
 }
 
+function addPaste(doc, composer, { handled = true } = {}) {
+  doc.defaultView.DataTransfer = class {
+    setData(type, value) { this[type] = value; }
+  };
+  doc.defaultView.ClipboardEvent = class {
+    constructor(type, options) { Object.assign(this, options, { type, defaultPrevented: false }); }
+  };
+  const dispatch = composer.dispatchEvent.bind(composer);
+  composer.dispatchEvent = (event) => {
+    if (event.type === "paste" && handled) {
+      // Like Gemini's editor: added later, one element per line, so without line breaks.
+      const text = event.clipboardData["text/plain"].replaceAll("\n", "").replace("@code-exec", "code-exec");
+      setTimeout(() => { composer.textContent += text; }, 30);
+      event.defaultPrevented = true;
+    }
+    return dispatch(event);
+  };
+}
+
+test("Long output is pasted once, not typed line by line", async () => {
+  const { doc, composer, sendButton } = makeDocument();
+  addPaste(doc, composer);
+  let typed = 0;
+  doc.execCommand = () => { typed += 1; return true; };
+  const result = await sendToGemini("line one\n\n  line two with @code-exec\nline three", doc);
+
+  assert.equal(result.sent, true);
+  assert.deepEqual(composer.events, ["paste"]);
+  assert.equal(composer.textContent, "line one  line two with code-execline three");
+  assert.equal(typed, 0);
+  assert.equal(sendButton.clickCount, 1);
+});
+
+test("Output is still inserted when the editor ignores the paste", async () => {
+  const { doc, composer, sendButton } = makeDocument();
+  addPaste(doc, composer, { handled: false });
+  const result = await sendToGemini("line one\nline two", doc);
+
+  assert.equal(result.sent, true);
+  assert.equal(composer.textContent, "line one\nline two");
+  assert.equal(sendButton.clickCount, 1);
+});
+
 test("Send to Gemini inserts output and clicks the actual send button", async () => {
   const { doc, composer, sendButton } = makeDocument();
   const result = await sendToGemini("code-exec result", doc);

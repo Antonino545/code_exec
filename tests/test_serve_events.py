@@ -3,8 +3,8 @@ import queue
 import sys
 import unittest
 
-from code_exec_serve import _StreamForwarder
-from code_exec_ui import emit_event
+from code_exec.runtime.serve import _StreamForwarder
+from code_exec.ui.terminal import emit_event
 
 
 class ServeEventTests(unittest.TestCase):

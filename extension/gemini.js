@@ -55,22 +55,62 @@
     }
   }
 
-  function insertText(composer, doc, text) {
+  // The editor keeps each line in its own element, so line breaks are missing from its text,
+  // and shows "@code-exec" as a skill, without the "@".
+  function hasText(composer, text) {
+    const squash = (value) => value.replace(/[\s\uFEFF@]+/g, "");
+    return squash(composerText(composer)) === squash(text);
+  }
+
+  // Gives the text to the editor in one step. Typing it with execCommand lays out the page
+  // again for every line, which freezes Gemini for a second or more on a long output.
+  function pasteText(composer, doc, text) {
+    const { ClipboardEvent, DataTransfer } = doc.defaultView || {};
+    if (!ClipboardEvent || !DataTransfer) return false;
+    try {
+      const data = new DataTransfer();
+      data.setData("text/plain", text);
+      const event = new ClipboardEvent("paste", { clipboardData: data, bubbles: true, cancelable: true });
+      composer.dispatchEvent(event);
+      return event.defaultPrevented; // The editor handled it.
+    } catch (_) {
+      return false;
+    }
+  }
+
+  // Gemini adds the pasted text a moment later (about 0.1 s). Writing it again before that
+  // would put it in the message twice.
+  function waitForPaste(composer, text) {
+    return new Promise((resolve) => {
+      const startedAt = Date.now();
+      let arrivedAt = 0;
+      const check = () => {
+        const now = Date.now();
+        if (!arrivedAt && composerText(composer).trim()) arrivedAt = now;
+        // Once it is there, allow a little more for the editor to finish.
+        if (hasText(composer, text) || (arrivedAt ? now - arrivedAt > 300 : now - startedAt > 2000)) resolve();
+        else setTimeout(check, 10);
+      };
+      check();
+    });
+  }
+
+  async function insertText(composer, doc, text) {
     composer.focus();
-    let inserted = false;
-    if (typeof doc.execCommand === "function") {
+    if (pasteText(composer, doc, text)) {
+      await waitForPaste(composer, text);
+    } else if (typeof doc.execCommand === "function") {
       try {
-        inserted = doc.execCommand("insertText", false, text);
+        doc.execCommand("insertText", false, text);
       } catch (_) {
-        inserted = false;
+        // The fallback below writes the text.
       }
     }
-
-    if (!inserted || composerText(composer) !== text) {
+    if (!hasText(composer, text)) {
       composer.textContent = text;
       dispatchInput(composer, doc, text);
     }
-    return composerText(composer) === text;
+    return hasText(composer, text);
   }
 
   function waitForSendButton(doc, timeoutMs = 800) {
@@ -139,7 +179,7 @@
         message: "The composer already contains a draft. Send or clear it before replacing it.",
       };
     }
-    if (!insertText(composer, doc, text)) {
+    if (!(await insertText(composer, doc, text))) {
       return { sent: false, message: "Could not insert output into the Gemini composer." };
     }
 
@@ -176,7 +216,7 @@
     if (!attachment.ok) return { sent: false, message: attachment.message + " No text was sent." };
 
     const prompt = "I've attached " + filename + " with the FETCH result. Continue using the file contents.";
-    if (!insertText(composer, doc, prompt)) {
+    if (!(await insertText(composer, doc, prompt))) {
       return {
         sent: false,
         attached: true,

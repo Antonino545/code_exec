@@ -7,12 +7,12 @@ from contextlib import redirect_stderr, redirect_stdout
 from pathlib import Path
 from unittest.mock import patch
 
-import code_exec
-import code_exec_ui_keys as keys
-from code_exec_policy import Assessment
-from code_exec_types import Operation
-from code_exec_ui import TerminalUI
-from code_exec_ui_base import _ANSI_STRIP_RE, _fit, _vlen, _wrap, sanitize
+import code_exec.cli as code_exec
+import code_exec.ui.keys as keys
+from code_exec.runtime.policy import Assessment
+from code_exec.core.types import Operation
+from code_exec.ui.terminal import TerminalUI
+from code_exec.ui.base import _ANSI_STRIP_RE, _fit, _vlen, _wrap, sanitize
 
 
 def make_ui(width=None, colour=False, unicode=True):
@@ -208,11 +208,11 @@ class PromptTests(unittest.TestCase):
 
     def test_clipboard_status(self):
         ui = make_ui(80)
-        with patch("code_exec_parser.get_clipboard", return_value="```code_exec\nMKDIR a\n```"):
+        with patch("code_exec.plan.parser.get_clipboard", return_value="```code_exec\nMKDIR a\n```"):
             self.assertEqual(ui.clipboard_status(), ("ready", 1))
-        with patch("code_exec_parser.get_clipboard", return_value="just some prose"):
+        with patch("code_exec.plan.parser.get_clipboard", return_value="just some prose"):
             self.assertEqual(ui.clipboard_status(), ("empty", 0))
-        with patch("code_exec_parser.get_clipboard", side_effect=RuntimeError):
+        with patch("code_exec.plan.parser.get_clipboard", side_effect=RuntimeError):
             self.assertEqual(ui.clipboard_status(), ("unknown", 0))
 
 
@@ -234,8 +234,8 @@ class CliCompatibilityTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as tmp:
             for action in ("apply", "3"):
                 with self.subTest(action=action), \
-                        patch("code_exec.read_input", return_value="```code_exec\nMKDIR made\n```"), \
-                        patch("code_exec_execution.set_clipboard"):
+                        patch("code_exec.cli.read_input", return_value="```code_exec\nMKDIR made\n```"), \
+                        patch("code_exec.runtime.execution.set_clipboard"):
                     code, out = capture(code_exec.main, ["-C", tmp, action, "--dry-run"])
                     self.assertEqual(code, 0, out)
                     self.assertNotIn("Unknown command", out)

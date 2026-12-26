@@ -3,8 +3,8 @@ import unittest
 from pathlib import Path
 from unittest.mock import patch
 
-import code_exec_errors as errors
-import code_exec_execution as execution
+import code_exec.core.errors as errors
+import code_exec.runtime.execution as execution
 
 
 class LongFileRecoveryTests(unittest.TestCase):
