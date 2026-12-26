@@ -1,23 +1,20 @@
-# CODE-EXEC
+<p align="center">
+  <img src="extension/icons/icon.svg" width="112" alt="code-exec icon">
+</p>
+
+<h1 align="center">code-exec</h1>
+
+<p align="center">Local deterministic coding agent · v1.3</p>
 
 A deterministic, atomic local code executor and guardrailed runtime designed for AI coding workflows.
 
 `code-exec` provides an agentic execution workflow without paying for expensive autonomous coding subscriptions or API tokens. You can chat with any AI model or web interface (Claude, ChatGPT, Gemini, local LLMs), copy the AI's response to your clipboard, and let `code-exec` automatically isolate the plan, validate consistency, sandbox shell executions, apply changes, and commit files atomically.
 
-```text
-  ____ ___  ____  _____   _______  _______ ____ 
- / ___/ _ \|  _ \| ____| | ____\ \/ / ____/ ___|
-| |  | | | | | | |  _|   |  _|  \  /|  _| | |   
-| |__| |_| | |_| | |___  | |___ /  \| |___| |___
- \____\___/|____/|_____| |_____/_/\_\_____|\____|
-  Local Deterministic Coding Agent  v1.3
-```
-
 ---
 
 ## Key Highlights
 - **Full AI Response Extraction**: Copy the *entire* conversational response. `code-exec` extracts the executable ````code_exec```` block and automatically ignores conversational prose, markdown headers, and unrelated code snippets.
-- **Permission Modes**: `auto` (default) applies safe, reversible changes and sandboxed tests without asking; risky operations need approval and dangerous ones are blocked. `ask` and `plan` are also available.
+- **Asks Only When It Matters**: Safe, reversible changes and sandboxed tests run without asking; risky operations need approval and dangerous ones are blocked.
 - **Persistent Rollback (`undo`)**: Retains project-local transaction journals and file snapshots under `.code_exec/backups/`, enabling full rollback via `code-exec undo`.
 - **Pre-Execution Diff Preview**: Inspect formatted unified diffs before confirming with `--diff` or by pressing `v` at the confirmation prompt.
 - **Stale Preview Protection**: Cached edit and insertion positions are reused only for the exact content that was validated. Changed content stops the plan with `STALE_FILE`; fetch current content and rebuild the plan.
@@ -154,6 +151,33 @@ code-exec --file plan.txt
 cat plan.txt | code-exec --file - --yes
 ```
 
+### <img src="extension/icons/icon.svg" width="22" alt=""> Gemini browser extension
+
+Work from the Gemini chat: the terminal is only needed to start the server.
+
+1. Open `chrome://extensions`, turn on **Developer mode**, choose **Load unpacked** and select the `extension/` folder. You do this once.
+2. Start the server in your project and leave it running:
+
+```zsh
+code-exec serve
+```
+
+| In Gemini | What it does |
+|---|---|
+| **Add context** | In a new chat, reads the project, attaches it and puts `@code-exec ` in your draft. The folder then stays visible in the message box, with a warning if the server is running in another one. |
+| Click a step | Shows what it changes, before you apply it. `< >` shows the original code. |
+| **Apply** | Runs the plan and shows its steps, commands and test results. |
+| **Yes, run it** / **Yes, don't ask again** / **No** | Answers a command that needs approval. The plan waits up to 10 minutes; without an answer nothing changes. |
+| **Commit** | Commits only the files the plan changed, with a message you can edit. It never pushes. |
+| **Undo** | Restores the files of the last applied plan, after a confirmation. |
+| **Send to Gemini**, **Copy for Gemini** | Pass the output back to the chat. |
+
+[What asks first](#what-asks-first) is the same as in the terminal. Forbidden commands stay blocked: the extension cannot approve them.
+
+- **Sending:** your drafts are never sent for you. Output goes to the chat when you click **Send to Gemini**, or after every successful run if you turn on **Auto-send** in the popup. An existing draft is never replaced. A `FETCH` result over 18,000 characters or 75 KiB is attached as `FETCHED_CONTEXT.md`.
+- **History:** the last 40 runs are saved in this browser only, output included, so a reopened chat still shows what was done. The popup lists them and can clear them.
+- **Access:** the server listens on this computer only. Answers, commits and the project context (5 MiB at most) are accepted from browser extensions, never from the page's own scripts. Clipboard contents are never read.
+
 ### 3. Teach your AI the plan format
 
 **Install the skill once (recommended):**
@@ -222,33 +246,25 @@ Line numbers copied into SEARCH/REPLACE (`19 | code`) are removed when the block
 
 ## Security & Guardrails
 
-### Permission modes
-
-| Mode | When you are asked |
-|---|---|
-| `auto` (default) | Only for risky operations |
-| `ask` | Once for every plan |
-| `plan` | Never: preview only, nothing changes |
-
-Set a mode with `code-exec mode <name>` (saved), `--mode <name>` (one run) or `CODE_EXEC_MODE`. Without a terminal, the default is not enough to apply a plan: pass `--yes` or choose `auto` explicitly.
-
-In `auto` mode:
+### What asks first
 
 - **Runs without asking:** file changes that `code-exec undo` can restore, and recognised tests, linters and builds.
 - **Asks:** network and package installs, commands that delete, move or rewrite files, git changes, unrecognised commands, shell syntax, folder deletes, and edits to files tools run automatically (`.husky/`, `.envrc`, `.code-exec-verify`, ...).
 - **Never commits on its own:** a plan's `COMMIT` always asks first, and `--yes` leaves it uncommitted. It never pushes.
-- **Watch mode** applies safe changes from any plan you copy, so use `--mode ask` if you copy plans you have not read.
+- **Watch mode** applies safe changes from any plan you copy: copy only plans you have read, or preview them first with `code-exec preview`.
 
-Commands that run without asking are sandboxed: no network, writes only to the project and temp folders, no access to credential folders such as `~/.ssh`. This needs `sandbox-exec` (macOS) or `bwrap` (Linux); without it, and on Windows, they ask. A sandboxed command can still change files inside the project, and `undo` does not reverse that.
+Commands that run without asking are sandboxed: no network, writes only to the project and temp folders, no access to credential folders such as `~/.ssh`. This needs `sandbox-exec` (macOS) or `bwrap` (Linux); without it, and on Windows, they ask. A sandboxed command can still change files inside the project, and `undo` does not reverse that. If a test needs the network, run it yourself in the terminal.
 
-Forbidden commands and protected files stay blocked in every mode. "Don't ask again" is offered only for unrecognised commands, is saved per project in `~/.config/code_exec/settings.json`, and matches the exact command line. `--yes` skips plan confirmation only; it does not approve risky `RUN` commands or commit.
+Without a terminal, for example in a script, a plan is applied only with `--yes`.
+
+Forbidden commands and protected files always stay blocked. "Don't ask again" is offered only for unrecognised commands, is saved per project in `~/.config/code_exec/settings.json`, and matches the exact command line. `--yes` skips plan confirmation only; it does not approve risky `RUN` commands or commit.
 
 
 `code-exec` incorporates multi-layered execution safeguards:
 
 1. **Command Whitelisting**:
-   - What runs without asking depends on the [permission mode](#permission-modes). Test tools execute project code, so in `auto` mode they run only inside the sandbox.
-   - Risky commands require interactive terminal confirmation. `--yes` does not bypass it.
+   - See [what asks first](#what-asks-first). Test tools execute project code, so they run without asking only inside the sandbox.
+   - Risky commands require your confirmation, in the terminal or in the browser extension. `--yes` does not bypass it.
    - Destructive patterns (`rm -rf`, `sudo`, `curl | sh`, `wget`) are strictly blocked.
 
 2. **Network Sandboxing**:

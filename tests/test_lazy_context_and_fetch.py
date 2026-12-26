@@ -59,7 +59,8 @@ class TestLazyContextAndFetch(unittest.TestCase):
     def test_handle_fetch_operations_symbol(self):
         rel_path = f"_test_scratch_fetch/sample.py"
         op = Operation("FETCH", (rel_path, "foo"))
-        with patch("code_exec.set_clipboard"):
+        with patch("code_exec_fetch._project_root", return_value=self.scratch), \
+                patch("code_exec.set_clipboard"):
             body, count, lines, toks = handle_fetch_operations([op])
             self.assertEqual(count, 1)
             self.assertIn("def foo(x, y):", body)
@@ -68,7 +69,8 @@ class TestLazyContextAndFetch(unittest.TestCase):
     def test_handle_fetch_operations_class_method(self):
         rel_path = f"_test_scratch_fetch/sample.py"
         op = Operation("FETCH", (rel_path, "Bar.baz"))
-        with patch("code_exec.set_clipboard"):
+        with patch("code_exec_fetch._project_root", return_value=self.scratch), \
+                patch("code_exec.set_clipboard"):
             body, count, lines, toks = handle_fetch_operations([op])
             self.assertEqual(count, 1)
             self.assertIn("def baz(self", body)
@@ -77,7 +79,8 @@ class TestLazyContextAndFetch(unittest.TestCase):
 
     def test_handle_fetch_operations_react_functional_component(self):
         op = Operation("FETCH", ("tests/fixtures/Component.jsx", "DashboardCard"))
-        with patch("code_exec.set_clipboard"):
+        with patch("code_exec_fetch._project_root", return_value=self.scratch), \
+                patch("code_exec.set_clipboard"):
             body, count, lines, toks = handle_fetch_operations([op])
             self.assertEqual(count, 1)
             self.assertIn("export function DashboardCard(", body)
@@ -107,7 +110,8 @@ class TestLazyContextAndFetch(unittest.TestCase):
 
         # Arrow function component
         op1 = Operation("FETCH", (rel_path, "Button"))
-        with patch("code_exec.set_clipboard"):
+        with patch("code_exec_fetch._project_root", return_value=self.scratch), \
+                patch("code_exec.set_clipboard"):
             body1, count, lines, toks = handle_fetch_operations([op1])
             self.assertEqual(count, 1)
             self.assertIn("export const Button = ({ onClick, children }) => {", body1)
@@ -115,7 +119,8 @@ class TestLazyContextAndFetch(unittest.TestCase):
 
         # Class component
         op2 = Operation("FETCH", (rel_path, "Header"))
-        with patch("code_exec.set_clipboard"):
+        with patch("code_exec_fetch._project_root", return_value=self.scratch), \
+                patch("code_exec.set_clipboard"):
             body2, count, lines, toks = handle_fetch_operations([op2])
             self.assertEqual(count, 1)
             self.assertIn("export class Header extends React.Component {", body2)
@@ -139,7 +144,8 @@ class TestLazyContextAndFetch(unittest.TestCase):
         rel_path = "_test_scratch_fetch/decorated.py"
         op_fn = Operation("FETCH", (rel_path, "handler"))
         op_method = Operation("FETCH", (rel_path, "Service.run"))
-        with patch("code_exec.set_clipboard"):
+        with patch("code_exec_fetch._project_root", return_value=self.scratch), \
+                patch("code_exec.set_clipboard"):
             body_fn, count_fn, _, _ = handle_fetch_operations([op_fn])
             self.assertEqual(count_fn, 1)
             self.assertIn("@deco\n@deco\ndef handler(x):", body_fn)
@@ -163,7 +169,8 @@ class TestLazyContextAndFetch(unittest.TestCase):
             Operation("FETCH", (rel_path, "7-8")),
             Operation("FETCH", (rel_path, "9-10")),
         ]
-        with patch("code_exec.set_clipboard"):
+        with patch("code_exec_fetch._project_root", return_value=self.scratch), \
+                patch("code_exec.set_clipboard"):
             body, count, total_lines, _ = handle_fetch_operations(ops)
             self.assertEqual(count, 4)
             self.assertIn("lines 1-10 of 12, sha256:", body)
@@ -175,7 +182,8 @@ class TestLazyContextAndFetch(unittest.TestCase):
             Operation("FETCH", (rel_path, "1-3")),
             Operation("FETCH", (rel_path, "")),
         ]
-        with patch("code_exec.set_clipboard"):
+        with patch("code_exec_fetch._project_root", return_value=self.scratch), \
+                patch("code_exec.set_clipboard"):
             body_full, _, _, _ = handle_fetch_operations(ops_with_full)
             self.assertIn("full file, 12 lines, sha256:", body_full)
             self.assertEqual(body_full.count("line_1 = 1"), 1)
@@ -183,7 +191,8 @@ class TestLazyContextAndFetch(unittest.TestCase):
     def test_handle_fetch_operations_symbol_not_found_fallback(self):
         rel_path = f"_test_scratch_fetch/sample.py"
         op = Operation("FETCH", (rel_path, "nonexistent_fn"))
-        with patch("code_exec.set_clipboard"):
+        with patch("code_exec_fetch._project_root", return_value=self.scratch), \
+                patch("code_exec.set_clipboard"):
             body, count, lines, toks = handle_fetch_operations([op])
             self.assertEqual(count, 1)
             self.assertIn("symbol 'nonexistent_fn' not found", body)
@@ -220,7 +229,8 @@ class TestLazyContextAndFetch(unittest.TestCase):
     def test_handle_fetch_operations_full_file(self):
         rel_path = f"_test_scratch_fetch/sample.py"
         op = Operation("FETCH", (rel_path,))
-        with patch("code_exec.set_clipboard") as mock_set:
+        with patch("code_exec_fetch._project_root", return_value=self.scratch), \
+                patch("code_exec.set_clipboard") as mock_set:
             body, count, lines, toks = handle_fetch_operations([op])
             mock_set.assert_called_once()
             self.assertEqual(count, 1)
@@ -230,7 +240,8 @@ class TestLazyContextAndFetch(unittest.TestCase):
     def test_handle_fetch_operations_line_range(self):
         rel_path = f"_test_scratch_fetch/sample.py"
         op = Operation("FETCH", (rel_path, "2-4"))
-        with patch("code_exec.set_clipboard"):
+        with patch("code_exec_fetch._project_root", return_value=self.scratch), \
+                patch("code_exec.set_clipboard"):
             body, count, lines, toks = handle_fetch_operations([op])
             self.assertEqual(count, 1)
             self.assertEqual(lines, 3)
@@ -240,7 +251,8 @@ class TestLazyContextAndFetch(unittest.TestCase):
     def test_apply_plan_pure_fetch_exits_cleanly(self):
         rel_path = f"_test_scratch_fetch/sample.py"
         ops = [Operation("FETCH", (rel_path, "1-3"))]
-        with patch("code_exec.set_clipboard"):
+        with patch("code_exec_fetch._project_root", return_value=self.scratch), \
+                patch("code_exec.set_clipboard"):
             exit_code = apply_plan(ops, timeout=10)
             self.assertEqual(exit_code, 0)
 
@@ -305,9 +317,16 @@ class TestLazyContextAndFetch(unittest.TestCase):
 
     def test_cli_fetch_action(self):
         rel_path = f"_test_scratch_fetch/sample.py:2-4"
-        with patch("code_exec.set_clipboard"):
+        with patch("code_exec_fetch._project_root", return_value=self.scratch), \
+                patch("code_exec.set_clipboard"):
             ret = main(["fetch", rel_path])
             self.assertEqual(ret, 0)
+
+    def test_handle_fetch_operations_missing_file_raises(self):
+        op = Operation("FETCH", ("_test_scratch_fetch/does_not_exist.py",))
+        with self.assertRaises(OpError) as ctx:
+            handle_fetch_operations([op])
+        self.assertIn("FILE_NOT_FOUND", str(ctx.exception))
 
 
 if __name__ == "__main__":

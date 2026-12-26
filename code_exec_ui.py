@@ -75,14 +75,7 @@ class TerminalUI(PromptMixin, MessageMixin, PanelMixin):
     """Claude Code inspired TUI with responsive boxed cards and status panels."""
 
     VERSION = "v1.3"
-    mode = "ask"      # permission mode shown in the header and plan
     _steps: list = []  # operations of the plan on screen, for the progress view
-    MODE_HELP = {
-        "auto": "safe changes apply without asking",
-        "ask": "asks before applying",
-        "plan": "preview only, nothing changes",
-    }
-
     MAX_COLS = 100    # standard panel width cap
     WIDE_COLS = 240   # diffs / diagnostics: use the whole terminal
 
@@ -259,7 +252,7 @@ class TerminalUI(PromptMixin, MessageMixin, PanelMixin):
             lines.append(self._divider("Deferred"))
             lines.append(self._line(f"▲ {deferred_count} op(s) after {deferred_reason} verified at runtime", c.AMBER))
 
-        self.render_panel(title=self._title(f"Plan · {count_label} · {self.mode} mode", "brand"), lines=lines)
+        self.render_panel(title=self._title(f"Plan · {count_label}", "brand"), lines=lines)
 
     # ------------------------------------------------------------------ #
     # Guide / banner / header / menu
@@ -286,7 +279,6 @@ class TerminalUI(PromptMixin, MessageMixin, PanelMixin):
         row("code-exec bundle", "Copy a compact project summary", c.WHITE)
         row("code-exec watch", "Apply plans as you copy them", c.WHITE)
         row("code-exec undo", "Revert the last applied plan", c.WHITE)
-        row("code-exec mode", "Show or set the mode: auto (default), ask, plan", c.WHITE)
         row("code-exec update", "Install the latest version", c.WHITE)
 
         lines.append(self._divider("Options"))
@@ -294,8 +286,7 @@ class TerminalUI(PromptMixin, MessageMixin, PanelMixin):
         row("-c, --commit-prompt", "Copy a diff prompt for a commit message", c.CYAN)
         row("--diff", "Show changes before applying", c.CYAN)
         row("--dry-run", "Preview without changing files", c.CYAN)
-        row("--yes", "Apply without asking", c.CYAN)
-        row("--mode", "auto, ask or plan, for this run only", c.CYAN)
+        row("--yes", "Apply without asking (risky commands are refused)", c.CYAN)
         row("--with-tests", "bundle: outline test files too", c.CYAN)
         row("--full", "bundle: include full file contents", c.CYAN)
         lines.append("")
@@ -305,24 +296,12 @@ class TerminalUI(PromptMixin, MessageMixin, PanelMixin):
         c = self.palette
         print(self.glyphs(f"  {c.paint('◆', c.CORAL)} {c.paint('code-exec', c.WHITE, bold=True)} {c.paint(self.VERSION, c.SLATE)}"))
 
-    def mode_badge(self) -> str:
-        c = self.palette
-        color = {"auto": c.GREEN, "ask": c.AMBER, "plan": c.CYAN}[self.mode]
-        return f"{c.paint(f'● {self.mode} mode', color, bold=True)}  {c.paint('· ' + self.MODE_HELP[self.mode], c.SLATE)}"
-
     def auto_summary(self, file_count: int, commands: list[str]) -> None:
         c = self.palette
         print(c.paint(f"  Applied without asking: {file_count} file(s), {len(commands)} sandboxed command(s).", c.SLATE))
         for command in commands:
             print(c.paint(f"    ❯ {command}", c.SLATE))
         print(c.paint("  'code-exec undo' restores files; it cannot reverse what commands did.\n", c.SLATE))
-
-    def default_mode_notice(self) -> None:
-        self._card("auto mode is now the default", "info", [
-            self._line("Safe file changes and sandboxed tests run without asking."),
-            self._line("Network, destructive and unknown commands still ask."),
-            self._kv("Go back", self.palette.paint("code-exec mode ask", self.palette.CYAN)),
-        ])
 
     def _git_state(self, root: Path) -> tuple[str, int] | None:
         """(branch, number of changed paths), or None outside a repository."""
@@ -358,7 +337,6 @@ class TerminalUI(PromptMixin, MessageMixin, PanelMixin):
 
         lines = [
             self._kv("Project", f"{c.paint(path, c.WHITE, bold=True)}{branch_part}"),
-            self._kv("Mode", self.mode_badge()),
         ]
         self.render_panel(title=self._title(f"code-exec {self.VERSION}", "brand"), lines=lines)
 
@@ -386,6 +364,7 @@ class TerminalUI(PromptMixin, MessageMixin, PanelMixin):
         self._completed.add(idx)
         icon = c.paint("✓", c.GREEN)
         print(self.panel_row(f"  {icon} {self._counter(idx, total)}  {message}"), flush=True)
+        emit_event("step", text=message)
 
     def command(self, cmd: str) -> None:
         c = self.palette
@@ -682,3 +661,10 @@ class TerminalUI(PromptMixin, MessageMixin, PanelMixin):
 
 
 ui = TerminalUI()
+
+
+def emit_event(kind: str, **data) -> None:
+    """Report progress as data to whoever captures stdout (the browser bridge); a terminal ignores it."""
+    sink = getattr(sys.stdout, "emit_event", None)
+    if callable(sink):
+        sink(kind, data)

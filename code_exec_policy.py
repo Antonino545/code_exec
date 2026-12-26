@@ -183,14 +183,13 @@ class Assessment:
 def assess(
     operations: list[Operation],
     root: Path,
-    mode: str,
     remembered: frozenset[str] = frozenset(),
     sandbox_ok: bool = True,
 ) -> Assessment:
     result = Assessment()
     for op in operations:
         if op.command != "RUN":
-            reason = file_risk(op, root) if mode == "auto" else ""
+            reason = file_risk(op, root)
             if reason:
                 result.asks.append((f"{op.command} {op.args[0]}", reason))
             continue
@@ -199,13 +198,10 @@ def assess(
         verdict, reason = classify_command(command)
         if command in remembered:
             continue
-        if mode == "auto":
-            if verdict == ALLOW:
-                if sandbox_ok:
-                    continue
-                verdict, reason = RISKY, "no sandbox is available on this system"
-        elif not validate_run_command(command):
-            continue  # ask mode keeps the original short allow list
+        if verdict == ALLOW:
+            if sandbox_ok:
+                continue
+            verdict, reason = RISKY, "no sandbox is available on this system"
         result.asks.append((f"RUN {command}", reason or "needs approval"))
         result.commands.append(command)
         if verdict == REMEMBER:

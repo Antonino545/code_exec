@@ -1,4 +1,4 @@
-"""Permission modes: what runs without asking, what asks, what is blocked."""
+"""Permissions: what runs without asking, what asks, what is blocked."""
 import io
 import os
 import shutil
@@ -52,12 +52,11 @@ class ProjectCase(unittest.TestCase):
         patcher = patch.dict(os.environ, {"CODE_EXEC_CONFIG_DIR": str(self.config)})
         patcher.start()
         self.addCleanup(patcher.stop)
-        os.environ.pop("CODE_EXEC_MODE", None)
 
 
 class AssessTests(ProjectCase):
-    def asks(self, *operations, mode="auto", **kwargs):
-        return [what for what, _ in assess(list(operations), self.root, mode, **kwargs).asks]
+    def asks(self, *operations, **kwargs):
+        return [what for what, _ in assess(list(operations), self.root, **kwargs).asks]
 
     def test_reversible_file_work_is_silent(self):
         (self.root / "a.txt").write_text("a")
@@ -73,10 +72,6 @@ class AssessTests(ProjectCase):
     def test_without_a_sandbox_project_code_asks(self):
         self.assertEqual(self.asks(Operation("RUN", ("pytest",)), sandbox_ok=False), ["RUN pytest"])
 
-    def test_ask_mode_keeps_its_short_allow_list(self):
-        self.assertEqual(self.asks(Operation("RUN", ("pytest",)), Operation("RUN", ("npm test",)), mode="ask"),
-                         ["RUN npm test"])
-
     def test_saved_approval_is_exact(self):
         remembered = frozenset({"python3 script.py"})
         self.assertEqual(self.asks(Operation("RUN", ("python3 script.py",)), remembered=remembered), [])
@@ -84,28 +79,11 @@ class AssessTests(ProjectCase):
                          ["RUN python3 script.py --force"])
 
 
-class ModeSettingTests(ProjectCase):
-    def test_new_configuration_defaults_to_auto(self):
-        self.assertEqual(settings.resolve_mode(None, True), ("auto", "default"))
-
-    def test_default_is_not_enough_without_a_terminal(self):
-        self.assertEqual(settings.resolve_mode(None, False), ("ask", "default"))
-        settings.save_mode("auto")
-        self.assertEqual(settings.resolve_mode(None, False), ("auto", "saved"))
-
-    def test_precedence(self):
-        settings.save_mode("plan")
-        self.assertEqual(settings.resolve_mode(None, True)[0], "plan")
-        with patch.dict(os.environ, {"CODE_EXEC_MODE": "ask"}):
-            self.assertEqual(settings.resolve_mode(None, True)[0], "ask")
-            self.assertEqual(settings.resolve_mode("auto", True)[0], "auto")
-
-    def test_bad_values_fall_back_to_ask_and_are_not_overwritten(self):
-        with patch.dict(os.environ, {"CODE_EXEC_MODE": "yolo"}):
-            self.assertEqual(settings.resolve_mode(None, True)[0], "ask")
+class SettingsTests(ProjectCase):
+    def test_a_broken_file_approves_nothing_and_is_not_overwritten(self):
         (self.config / "settings.json").write_text("{broken")
-        self.assertEqual(settings.resolve_mode(None, True)[0], "ask")
-        self.assertFalse(settings.save_mode("auto"))
+        self.assertEqual(settings.allowed_commands(self.root), frozenset())
+        self.assertFalse(settings.remember_commands(self.root, ["make"]))
         self.assertEqual((self.config / "settings.json").read_text(), "{broken")
 
 
@@ -124,27 +102,30 @@ class CliTests(ProjectCase):
         code, asked, out = self.apply("CREATE a.txt\n<<<\nhi\n>>>")
         self.assertEqual((code, asked), (0, 0))
         self.assertTrue((self.root / "a.txt").exists())
-        self.assertIn("auto mode", out)
+        self.assertIn("Applied without asking", out)
 
-    def test_ask_mode_still_confirms(self):
-        code, asked, _ = self.apply("CREATE a.txt\n<<<\nhi\n>>>", "--mode", "ask")
-        self.assertEqual((code, asked), (0, 1))
-        self.assertFalse((self.root / "a.txt").exists())
+    def test_the_removed_modes_stop_instead_of_applying(self):
+        for mode in ("ask", "plan"):
+            with self.subTest(mode=mode), self.assertRaises(SystemExit):
+                self.apply("CREATE a.txt\n<<<\nhi\n>>>", "--mode", mode)
+            self.assertFalse((self.root / "a.txt").exists())
+        self.assertEqual(self.apply("CREATE a.txt\n<<<\nhi\n>>>", "--mode", "auto")[0], 0)
 
-    def test_plan_mode_changes_nothing(self):
-        code, asked, _ = self.apply("CREATE a.txt\n<<<\nhi\n>>>", "--mode", "plan", "--yes")
-        self.assertEqual((code, asked), (0, 0))
+    def test_without_a_terminal_only_yes_applies(self):
+        with patch("builtins.input", side_effect=EOFError):
+            self.apply("CREATE a.txt\n<<<\nhi\n>>>", tty=False)
         self.assertFalse((self.root / "a.txt").exists())
+        self.assertEqual(self.apply("CREATE a.txt\n<<<\nhi\n>>>", "--yes", tty=False)[:2], (0, 0))
+        self.assertTrue((self.root / "a.txt").exists())
 
     def test_declined_risk_changes_nothing(self):
         code, asked, _ = self.apply("CREATE a.txt\n<<<\nhi\n>>>\nRUN git push")
         self.assertEqual((code, asked), (0, 1))
         self.assertFalse((self.root / "a.txt").exists())
 
-    def test_explicit_auto_without_a_terminal_fails_closed_on_risk(self):
-        code, asked, _ = self.apply("CREATE a.txt\n<<<\nhi\n>>>\nRUN git push", "--mode", "auto", tty=False)
+    def test_yes_does_not_approve_risk(self):
+        code, asked, _ = self.apply("CREATE a.txt\n<<<\nhi\n>>>\nRUN git push", "--yes", tty=False)
         self.assertEqual((code, asked), (1, 0))
-        self.assertFalse((self.root / "a.txt").exists())
 
     def test_always_saves_the_command(self):
         (self.root / "s.py").write_text("print('ok')\n")
@@ -169,9 +150,8 @@ class CliTests(ProjectCase):
     def test_plan_cannot_write_the_settings(self):
         inside = self.root / "cfg"
         with patch.dict(os.environ, {"CODE_EXEC_CONFIG_DIR": str(inside)}):
-            code, _, _ = self.apply("CREATE cfg/settings.json\n<<<\n{}\n>>>", "--mode", "auto")
+            code, _, _ = self.apply("CREATE cfg/settings.json\n<<<\n{}\n>>>")
         self.assertEqual(code, 1)
-        # Only the default-mode notice flag may be there, never the plan's content.
         saved = inside / "settings.json"
         self.assertNotEqual(saved.read_text() if saved.exists() else "", "{}\n")
 
@@ -183,7 +163,7 @@ class WatchTests(ProjectCase):
         plan = f"```code_exec\n{body}\n```"
         clips = ["initial", plan]
         args = MagicMock(diff=False, yes=False, timeout=10, no_commit=False, dry_run=False,
-                         verify=None, mode_resolved="auto")
+                         verify=None)
         ui = MagicMock()
         ui.approve.return_value = answer
         applied = []
@@ -196,7 +176,7 @@ class WatchTests(ProjectCase):
 
     def test_safe_plan_applies_without_asking(self):
         asked, applied = self.watch("CREATE a.txt\n<<<\nhi\n>>>", "no")
-        self.assertEqual((asked, len(applied), applied[0]["mode"]), (0, 1, "auto"))
+        self.assertEqual((asked, len(applied)), (0, 1))
 
     def test_risky_plan_waits_for_an_answer(self):
         self.assertEqual(self.watch("RUN git push", "no"), (1, []))

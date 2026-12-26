@@ -16,7 +16,7 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 from code_exec_guards import check_python_syntax
-from code_exec_ui import ui
+from code_exec_ui import emit_event, ui
 # Re-exported so existing callers keep importing these from here.
 from code_exec_fetch import _find_symbol_range, handle_fetch_operations  # noqa: F401 (re-export)
 from code_exec_git import generate_commit_prompt, perform_git_commit  # noqa: F401 (re-export)
@@ -115,7 +115,7 @@ def _save_recovery(fs: RealFS, *, recovery_required: bool = False) -> tuple[bool
 
 
 def apply_plan(operations: list[Operation], timeout: int, no_commit: bool = False, ask_commit: bool = True, dry_run: bool = False, match_cache: dict | None = None, verify_cmd: str | None = None,
-               mode: str = "ask", approved: frozenset = frozenset(), remembered: frozenset = frozenset()) -> int:
+               approved: frozenset = frozenset(), remembered: frozenset = frozenset()) -> int:
     AUDIT_FUZZY_RESOLUTIONS.clear()
     fetch_ops = [op for op in operations if op.command == "FETCH"]
     exec_ops = [op for op in operations if op.command not in {"COMMIT", "FETCH"}]
@@ -124,12 +124,14 @@ def apply_plan(operations: list[Operation], timeout: int, no_commit: bool = Fals
         try:
             _, count, lines_fetched, tokens = handle_fetch_operations(fetch_ops)
             ui.fetch_success(count, lines_fetched, tokens)
+            emit_event("step", text=f"Loaded {count} requested file{'' if count == 1 else 's'} ({lines_fetched} lines)")
         except OpError as exc:
+            emit_event("failure", message=str(exc), state="no_changes")
             return fail(str(exc))
         if not exec_ops:
             return 0
 
-    fs = VirtualFS() if dry_run else RealFS(timeout, mode, approved, remembered)
+    fs = VirtualFS() if dry_run else RealFS(timeout, approved, remembered)
     if hasattr(signal, "SIGTERM"):
         try:
             signal.signal(signal.SIGTERM, _raise_interrupt)
@@ -196,6 +198,8 @@ def apply_plan(operations: list[Operation], timeout: int, no_commit: bool = Fals
     except CommandFailed as exc:
         saved, details = _save_recovery(fs)
         state = "retained" if fs.journal else "no_changes"
+        # The command output was already streamed: the first line says what went wrong.
+        emit_event("failure", message=str(exc).split("\n", 1)[0], state=state)
         ui.command_failed(str(exc), fs.backup_dir, changes_kept=bool(fs.journal), recovery_saved=saved)
         copy_error_to_clipboard(str(exc), recovery_state=state, recovery_details=details)
         return 1
@@ -213,6 +217,7 @@ def apply_plan(operations: list[Operation], timeout: int, no_commit: bool = Fals
                 state = "incomplete_rollback"
                 _, details = _save_recovery(fs, recovery_required=True)
                 details = "\n".join(errors) + "\n" + details
+        emit_event("failure", message=describe_exception(exc), state=state)
         copy_error_to_clipboard(describe_exception(exc), recovery_state=state, recovery_details=details)
         return 1
 
@@ -227,8 +232,7 @@ def apply_plan(operations: list[Operation], timeout: int, no_commit: bool = Fals
     ui.done()
     if AUDIT_FUZZY_RESOLUTIONS:
         ui.fuzzy_audit_summary(AUDIT_FUZZY_RESOLUTIONS)
-    if mode == "auto":
-        ui.auto_summary(len(set(modified_paths)), fs.auto_ran)
+    ui.auto_summary(len(set(modified_paths)), fs.auto_ran)
 
     # Post-apply verification hook (--verify)
     if verify_cmd:
@@ -237,7 +241,7 @@ def apply_plan(operations: list[Operation], timeout: int, no_commit: bool = Fals
             ui.note(f"Running post-apply verification: {actual_verify_cmd}", "run")
             try:
                 run_cmd, run_env = actual_verify_cmd, None
-                if mode == "auto" and sandbox_available(_project_root()):
+                if sandbox_available(_project_root()):
                     run_cmd, run_env = build_strict_command(actual_verify_cmd, _project_root())
                 with ui.running(f"Verifying with {actual_verify_cmd}"):
                     res = subprocess.run(
@@ -271,6 +275,7 @@ def apply_plan(operations: list[Operation], timeout: int, no_commit: bool = Fals
                 return 1
 
     unique_modified = list(dict.fromkeys(modified_paths))
+    emit_event("changed", paths=[str(path) for path in unique_modified], message=commit_msg or "")
     summary_lines = [
         "Plan applied: OK",
         f"Operations: {len(exec_ops)}",
