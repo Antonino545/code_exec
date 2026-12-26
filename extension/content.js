@@ -111,6 +111,8 @@
     const parentText = (pre.parentElement && pre.parentElement.firstElementChild && pre.parentElement.firstElementChild.textContent || "").trim().toLowerCase();
     if (parentText === "code_exec") return true;
     const text = code.textContent || "";
+    // A plan can be only a commit. "type: message" tells it from SQL's COMMIT.
+    if (/^\s*COMMIT\s+\w+(\([^)\n]*\))?!?:\s*\S/.test(text)) return true;
     return PLAN_RE.test(text) && (text.includes("SEARCH") || text.includes(OPEN_DELIM) || /^(FETCH|RUN|DELETE|CREATE)\s+/m.test(text));
   }
 
@@ -119,6 +121,7 @@
     if (cmd === "DELETE") return "ce-op-delete";
     if (cmd === "RUN") return "ce-op-run";
     if (cmd === "FETCH") return "ce-op-fetch";
+    if (cmd === "COMMIT") return "ce-op-commit";
     return "ce-op-edit";
   }
 
@@ -218,7 +221,34 @@
     if (empty) empty.remove();
     const rows = Array.from(previewEl.querySelectorAll(".ce-bridge-op"));
 
-    parsed.ops.forEach((op, i) => {
+    const groupedOps = [];
+    const ungroupable = new Set(["RUN", "FETCH", "COMMIT"]);
+    parsed.ops.forEach((op, rawIdx) => {
+      const prev = groupedOps[groupedOps.length - 1];
+      const canMerge = prev &&
+        !ungroupable.has(op.cmd) &&
+        !ungroupable.has(prev.cmd) &&
+        op.target &&
+        op.target === prev.target;
+      if (canMerge) {
+        prev.count += 1;
+        prev.added += op.added || 0;
+        prev.removed += op.removed || 0;
+        prev.changes = prev.changes.concat(op.changes || []);
+        if (prev.cmd !== op.cmd) prev.cmd = "EDIT";
+        return;
+      }
+      groupedOps.push({
+        ...op,
+        changes: Array.isArray(op.changes) ? op.changes.slice() : [],
+        added: op.added || 0,
+        removed: op.removed || 0,
+        count: 1,
+        startIdx: rawIdx + 1,
+      });
+    });
+
+    groupedOps.forEach((op, i) => {
       let row = rows[i];
       if (!row) {
         row = document.createElement("div");
@@ -252,15 +282,31 @@
       row.classList.toggle("has-diff", hasDiff);
       toggle.hidden = !hasDiff;
       if (!hasDiff || row.classList.contains("is-open")) setOpExpanded(row, hasDiff);
-      idx.textContent = String(i + 1);
+      idx.textContent = String(op.startIdx || (i + 1));
       badge.className = "ce-bridge-badge " + badgeClass(op.cmd);
       badge.textContent = op.cmd;
       const isRun = op.cmd === "RUN";
+      const isCommit = op.cmd === "COMMIT";
       row.classList.toggle("ce-bridge-op-run", isRun);
-      if (!isRun) target.textContent = op.target;
-      else if (target.textContent !== op.target || !target.children.length) renderCommand(target, op.target);
-      target.title = op.target;
+      row.classList.toggle("ce-bridge-op-commit-row", isCommit);
+      if (isRun) {
+        if (target.textContent !== op.target || !target.children.length) renderCommand(target, op.target);
+        target.title = op.target;
+      } else if (isCommit) {
+        badge.textContent = "GIT COMMIT";
+        target.textContent = op.target || "(no message)";
+        target.title = "Nothing is committed on its own: after Apply you confirm it here.";
+      } else {
+        target.textContent = op.target;
+        target.title = op.target;
+      }
       stats.textContent = "";
+      if (op.count > 1) {
+        const countEl = document.createElement("span");
+        countEl.className = "ce-stat-count";
+        countEl.textContent = "×" + op.count;
+        stats.appendChild(countEl);
+      }
       if (op.added > 0) {
         const addEl = document.createElement("span");
         addEl.className = "ce-stat-add";
@@ -275,7 +321,7 @@
       }
     });
 
-    rows.slice(parsed.ops.length).forEach((row) => row.remove());
+    rows.slice(groupedOps.length).forEach((row) => row.remove());
     return parsed;
   }
 
@@ -543,12 +589,29 @@
       diff.append(body);
       nodes.push(diff);
     }
+    const groupedItems = [];
     run.items.forEach((item) => {
+      if (item.type === "command") {
+        groupedItems.push(item);
+        return;
+      }
+      const match = /^Edited\s+(.+)$/.exec(item.text || "");
+      const target = match ? match[1].trim() : "";
+      const prev = groupedItems[groupedItems.length - 1];
+      if (target && prev && prev.type === "step" && prev.target === target) {
+        prev.count += 1;
+        return;
+      }
+      groupedItems.push({ ...item, target, count: 1 });
+    });
+
+    groupedItems.forEach((item) => {
       if (item.type === "command") {
         nodes.push(createCommandResult(item, run.active));
       } else {
+        const label = item.count > 1 ? `${item.text} (×${item.count})` : item.text;
         const step = textElement("div", "ce-run-step", "");
-        step.append(textElement("span", "ce-run-mark ce-line-good", "✓"), textElement("span", "", item.text));
+        step.append(textElement("span", "ce-run-mark ce-line-good", "✓"), textElement("span", "", label));
         nodes.push(step);
       }
     });
@@ -616,6 +679,11 @@
       box.append(textElement("div", "ce-line-good", "✓ Committed · " + commit.message));
       return;
     }
+    const badge = textElement("span", "ce-bridge-badge ce-op-commit", "GIT COMMIT");
+    if (!commit.paths.length) {
+      box.append(badge, textElement("span", "ce-commit-info", "Nothing to commit: everything is already committed."));
+      return;
+    }
     const names = commit.paths.map((path) => path.split("/").pop());
     const input = document.createElement("input");
     input.className = "ce-commit-message";
@@ -646,17 +714,26 @@
       event.stopPropagation();
       if (event.key === "Enter") void submit(event);
     });
-    box.append(input, button, note);
+    box.append(badge, input, button, note);
+    if (commit.whole_project) {
+      const files = textElement("details", "ce-commit-files", "");
+      files.append(
+        textElement("summary", "", "All uncommitted changes in this project, not only from this plan"),
+        textElement("pre", "", commit.paths.join("\n")),
+      );
+      box.append(files);
+    }
   }
 
   // `plan` is { key, title }: where to remember the result. `askEl` and `commitEl` are its boxes.
-  async function runPlan(planText, mode, logEl, statusEl, sendBtn, copyBtn, buttons, plan, askEl, commitEl) {
+  async function runPlan(planText, mode, logEl, statusEl, sendBtn, copyBtn, stopBtn, buttons, plan, askEl, commitEl) {
     await loadSettings();
     const base = "http://127.0.0.1:" + (settings.port || 8765);
     void refreshProjectStatus();
     const run = { items: [], diff: "", message: "", error: "", active: true };
     let command = null; // The command that is running now.
     let jobId = "";
+    let stopRequested = false;
     const startedAt = Date.now();
     // Saved at the start too: if the page closes meanwhile, the chat still says it was started.
     const remember = (state, payload = "") => {
@@ -686,6 +763,16 @@
     statusEl.textContent = "Running…";
     statusEl.className = "ce-bridge-status ce-bridge-status-stream";
     buttons.forEach((b) => (b.disabled = true));
+    if (stopBtn) {
+      stopBtn.hidden = false;
+      stopBtn.disabled = false;
+      stopBtn.textContent = "Stop";
+      stopBtn._ceJobId = "";
+      stopBtn._ceOnStop = () => {
+        stopRequested = true;
+        statusEl.textContent = "Stopping…";
+      };
+    }
     remember("started");
 
     let fetchedContext = "";
@@ -700,6 +787,7 @@
       if (!resp.ok) throw new Error(init.error || "HTTP " + resp.status);
 
       jobId = init.job_id;
+      if (stopBtn) stopBtn._ceJobId = jobId;
       const evResp = await fetch(base + "/events/" + init.job_id);
       if (!evResp.ok || !evResp.body) throw new Error("Stream HTTP " + evResp.status);
 
@@ -806,6 +894,13 @@
             run.message = payload.message;
             drawRun();
             remember("declined");
+          } else if (event === "error" && (payload.stopped || stopRequested)) {
+            statusEl.textContent = "Stopped";
+            statusEl.className = "ce-bridge-status";
+            run.active = false;
+            run.message = stripAnsi(payload.message) || "Stopped.";
+            drawRun();
+            remember("error", "");
           } else if (event === "error") {
             statusEl.textContent = "Error";
             statusEl.className = "ce-bridge-status ce-bridge-status-err";
@@ -823,21 +918,36 @@
         }
       }
     } catch (err) {
-      statusEl.textContent = "Error";
-      statusEl.className = "ce-bridge-status ce-bridge-status-err";
-      run.active = false;
-      run.error = err.message;
-      rawOutput += "\n" + err.message + "\n";
-      drawRun();
-      const toSend = formatOutputForGemini(mode, false, rawOutput, "");
-      sendBtn.dataset.payload = toSend;
-      copyBtn.dataset.payload = toSend;
-      sendBtn.hidden = false;
-      copyBtn.hidden = false;
-      remember("error", toSend);
+      if (stopRequested) {
+        statusEl.textContent = "Stopped";
+        statusEl.className = "ce-bridge-status";
+        run.active = false;
+        run.message = "Stopped.";
+        drawRun();
+        remember("error", "");
+      } else {
+        statusEl.textContent = "Error";
+        statusEl.className = "ce-bridge-status ce-bridge-status-err";
+        run.active = false;
+        run.error = err.message;
+        rawOutput += "\n" + err.message + "\n";
+        drawRun();
+        const toSend = formatOutputForGemini(mode, false, rawOutput, "");
+        sendBtn.dataset.payload = toSend;
+        copyBtn.dataset.payload = toSend;
+        sendBtn.hidden = false;
+        copyBtn.hidden = false;
+        remember("error", toSend);
+      }
     } finally {
       askEl.replaceChildren(); // The question is over, also when nobody answered.
       askEl.hidden = true;
+      if (stopBtn) {
+        stopBtn.hidden = true;
+        stopBtn.disabled = true;
+        stopBtn._ceJobId = "";
+        stopBtn._ceOnStop = null;
+      }
       buttons.forEach((b) => (b.disabled = false));
       void refreshProjectStatus();
     }
@@ -897,6 +1007,14 @@
     applyBtn.className = "ce-bridge-btn ce-bridge-btn-apply";
     applyBtn.textContent = "Apply";
     applyBtn.type = "button";
+    applyBtn.hidden = true;
+
+    const stopBtn = document.createElement("button");
+    stopBtn.className = "ce-bridge-btn";
+    stopBtn.textContent = "Stop";
+    stopBtn.type = "button";
+    stopBtn.hidden = true;
+    stopBtn.disabled = true;
 
     const undoBtn = createIconButton("undo", "Undo last run");
 
@@ -949,6 +1067,8 @@
       }
       lastText = txt;
       const parsed = renderPreview(previewEl, txt);
+      const stillWriting = Boolean(parsed.openBlock);
+      applyBtn.hidden = stillWriting || wrap.classList.contains("is-streaming");
       wrap.classList.add("is-streaming");
       if (!status.textContent || status.className.includes("ce-bridge-status-stream")) {
         status.textContent = "Generating…";
@@ -956,10 +1076,12 @@
       }
       if (streamTimer) clearTimeout(streamTimer);
       streamTimer = setTimeout(() => {
-        if (!parsed.openBlock) {
+        const latest = globalThis.CodeExecPlan.parsePlanPreview(getPlan());
+        if (!latest.openBlock) {
           wrap.classList.remove("is-streaming");
+          applyBtn.hidden = false;
           if (status.textContent === "Generating…") {
-            status.textContent = formatOperationCount(parsed.ops.length);
+            status.textContent = formatOperationCount(latest.ops.length);
             status.className = "ce-bridge-status";
           }
           restoreRun();
@@ -977,7 +1099,7 @@
     };
 
     const execute = (planText, mode) => {
-      void runPlan(planText, mode, logEl, status, sendBtn, copyBtn, actionBtns, planInfo(), askEl, commitEl);
+      void runPlan(planText, mode, logEl, status, sendBtn, copyBtn, stopBtn, actionBtns, planInfo(), askEl, commitEl);
     };
 
     // Shows what was already done with this plan, for example after reloading the page.
@@ -1012,6 +1134,18 @@
     });
 
     const actionBtns = [applyBtn, undoBtn];
+    stopBtn.addEventListener("click", async (event) => {
+      if (!event.isTrusted || stopBtn.disabled || !stopBtn._ceJobId) return;
+      stopBtn.disabled = true;
+      stopBtn.textContent = "Stopping…";
+      if (typeof stopBtn._ceOnStop === "function") stopBtn._ceOnStop();
+      try {
+        await askBackground({ type: "CODE_EXEC_STOP", jobId: stopBtn._ceJobId });
+      } catch (error) {
+        status.textContent = "Stop failed: " + error.message;
+        status.className = "ce-bridge-status ce-bridge-status-err";
+      }
+    });
     applyBtn.addEventListener("click", () => execute(getPlan(), "apply"));
     undoBtn.addEventListener("click", async () => {
       if (!askEl.hidden) return;
@@ -1043,7 +1177,7 @@
       }
     });
 
-    actions.append(toggleCodeBtn, undoBtn, applyBtn);
+    actions.append(toggleCodeBtn, undoBtn, stopBtn, applyBtn);
     footer.append(sendBtn, copyBtn);
     bar.append(label, status, project, actions);
     wrap.append(bar, previewEl, askEl, logEl, commitEl, footer);

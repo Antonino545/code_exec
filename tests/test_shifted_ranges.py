@@ -3,9 +3,9 @@ import unittest
 from pathlib import Path
 from unittest.mock import patch
 
-import code_exec_ops as execution
-from code_exec_parser import parse_operations
-from code_exec_types import OpError
+import code_exec.plan.ops as execution
+from code_exec.plan.parser import parse_operations
+from code_exec.core.types import OpError
 
 
 def edit_range(start, end, old, new):

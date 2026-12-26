@@ -11,8 +11,8 @@ import urllib.request
 from pathlib import Path
 from unittest.mock import patch
 
-import code_exec_serve
-from code_exec_serve import _Approval, _run_job
+import code_exec.runtime.serve as code_exec_serve
+from code_exec.runtime.serve import _Approval, _run_job
 
 PLAN = "RUN mytool --go\n"
 
@@ -91,6 +91,9 @@ class ServerAccessTests(unittest.TestCase):
                 try:
                     socket.create_connection(("127.0.0.1", cls.port), 0.1).close()
                     break
+                except PermissionError:
+                    cls.temp.cleanup()
+                    raise unittest.SkipTest("no network here, for example inside code-exec's own sandbox")
                 except OSError:
                     time.sleep(0.02)
 

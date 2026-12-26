@@ -11,11 +11,11 @@ import unittest
 from pathlib import Path
 from unittest.mock import patch
 
-from code_exec_types import Operation, ROOT
-from code_exec_parser import parse_operations
-from code_exec import preflight, generate_plan_diff, main
-from code_exec_plan_export import create_plan_bundle, create_plan_folder
-from code_exec_ui import ui
+from code_exec.core.types import Operation, ROOT
+from code_exec.plan.parser import parse_operations
+from code_exec.cli import preflight, generate_plan_diff, main
+from code_exec.plan.export import create_plan_bundle, create_plan_folder
+from code_exec.ui.terminal import ui
 
 
 class TestImprovements(unittest.TestCase):
@@ -27,9 +27,9 @@ class TestImprovements(unittest.TestCase):
 
     def tearDown(self):
         os.chdir(self.original_cwd)
-        import code_exec_types
-        import code_exec_fs
-        import code_exec
+        import code_exec.core.types as code_exec_types
+        import code_exec.io.fs as code_exec_fs
+        import code_exec.cli as code_exec
         code_exec_types.ROOT = self.original_root
         code_exec_fs.ROOT = self.original_root
         code_exec_fs.BACKUP_ROOT = self.original_root / ".code_exec" / "backups"
@@ -52,7 +52,7 @@ class TestImprovements(unittest.TestCase):
 
     def test_prompt_copies_skill_without_front_matter(self):
         copied = {}
-        with patch("code_exec.set_clipboard", side_effect=lambda text: copied.update(content=text)):
+        with patch("code_exec.cli.set_clipboard", side_effect=lambda text: copied.update(content=text)):
             self.assertEqual(main(["-p"]), 0)
         self.assertTrue(copied["content"].startswith("#"), copied["content"][:80])
         self.assertNotIn("name: code-exec", copied["content"])
@@ -62,9 +62,9 @@ class TestImprovements(unittest.TestCase):
         (self.test_root / "temp_test.py").write_text("a = 1\n", encoding="utf-8")
         (self.test_root / "test_sample.txt").write_text("test\n", encoding="utf-8")
 
-        with patch("code_exec_types.ROOT", self.test_root), \
-             patch("code_exec_fs.ROOT", self.test_root), \
-             patch("code_exec.ROOT", self.test_root):
+        with patch("code_exec.core.types.ROOT", self.test_root), \
+             patch("code_exec.io.fs.ROOT", self.test_root), \
+             patch("code_exec.cli.ROOT", self.test_root):
             plan = (
                 "MOVE regex:^temp_.*\\.py -> backup/\n"
                 "COPY test*.txt -> dest/\n"
@@ -80,8 +80,8 @@ class TestImprovements(unittest.TestCase):
         src_file.write_text("line 1\nline 2\n", encoding="utf-8")
 
         # Temporarily mock ROOT to test_root for safe_path resolution
-        with patch("code_exec_types.ROOT", self.test_root), \
-             patch("code_exec_fs.ROOT", self.test_root):
+        with patch("code_exec.core.types.ROOT", self.test_root), \
+             patch("code_exec.io.fs.ROOT", self.test_root):
             plan = (
                 "COPY original.txt -> copied.txt\n"
                 "EDIT copied.txt\n"
@@ -133,7 +133,7 @@ class TestImprovements(unittest.TestCase):
         # Test 'b' bundle export
         with patch.object(ui, "interactive_menu", return_value="b"):
             with patch("sys.stdin.isatty", return_value=True):
-                with patch("code_exec_plan_export.create_plan_bundle") as mock_bundle:
+                with patch("code_exec.plan.export.create_plan_bundle") as mock_bundle:
                     mock_bundle.return_value = {
                         "location": "PROJECT_CONTEXT.md",
                         "included": 1,
@@ -148,19 +148,19 @@ class TestImprovements(unittest.TestCase):
                     mock_bundle.assert_called_once()
 
     def test_pyproject_contains_all_modules(self):
-        """Verify pyproject.toml lists code_exec_plan_export."""
+        """Verify pyproject.toml lists the package that holds the exporter."""
         pyproject_path = ROOT / "pyproject.toml"
         self.assertTrue(pyproject_path.is_file())
         text = pyproject_path.read_text(encoding="utf-8")
-        self.assertIn('"code_exec_plan_export"', text)
+        self.assertIn('"code_exec.plan"', text)
 
     def test_bundle_action_and_flag(self):
         """Verify that 'code-exec bundle' and '-b' export the bundle and copy to clipboard."""
         (self.test_root / "app.py").write_text("print('test')\n", encoding="utf-8")
 
         copied_text = {}
-        with patch("code_exec.set_clipboard", side_effect=lambda txt: copied_text.update(val=txt)), \
-             patch("code_exec.set_clipboard_file", return_value=True):
+        with patch("code_exec.cli.set_clipboard", side_effect=lambda txt: copied_text.update(val=txt)), \
+             patch("code_exec.cli.set_clipboard_file", return_value=True):
             code = main(["-C", str(self.test_root), "bundle"])
             self.assertEqual(code, 0)
             bundle_file = self.test_root / ".code_exec" / "PROJECT_CONTEXT.md"
@@ -170,7 +170,7 @@ class TestImprovements(unittest.TestCase):
     def test_bundle_defaults_to_compact_mode(self):
         """Verify bundle defaults to compact=True unless --full is passed."""
         (self.test_root / "main.py").write_text("def hello():\n    pass\n", encoding="utf-8")
-        with patch("code_exec_plan_export.create_plan_bundle") as mock_bundle:
+        with patch("code_exec.plan.export.create_plan_bundle") as mock_bundle:
             mock_bundle.return_value = {
                 "location": "PROJECT_CONTEXT.md",
                 "included": 1,
@@ -185,7 +185,7 @@ class TestImprovements(unittest.TestCase):
             _, kwargs = mock_bundle.call_args
             self.assertTrue(kwargs.get("compact"))
 
-        with patch("code_exec_plan_export.create_plan_bundle") as mock_bundle:
+        with patch("code_exec.plan.export.create_plan_bundle") as mock_bundle:
             mock_bundle.return_value = {
                 "location": "PROJECT_CONTEXT.md",
                 "included": 1,
@@ -229,8 +229,8 @@ class TestImprovements(unittest.TestCase):
 
         copied_files = []
         copied_texts = []
-        with patch("code_exec.set_clipboard_file", side_effect=lambda p: (copied_files.append(p) or True)), \
-             patch("code_exec.set_clipboard", side_effect=lambda txt: copied_texts.append(txt)):
+        with patch("code_exec.cli.set_clipboard_file", side_effect=lambda p: (copied_files.append(p) or True)), \
+             patch("code_exec.cli.set_clipboard", side_effect=lambda txt: copied_texts.append(txt)):
             code = main(["-C", str(self.test_root), "bundle"])
             self.assertEqual(code, 0)
             self.assertEqual(len(copied_files), 1)
@@ -240,7 +240,7 @@ class TestImprovements(unittest.TestCase):
 
     def test_completions_script_generation(self):
         """Verify that bash, zsh, and fish completion scripts generate valid content."""
-        from code_exec_completions import generate_bash_completions, generate_zsh_completions, generate_fish_completions
+        from code_exec.core.completions import generate_bash_completions, generate_zsh_completions, generate_fish_completions
 
         zsh = generate_zsh_completions()
         self.assertIn("#compdef code-exec", zsh)
@@ -257,7 +257,7 @@ class TestImprovements(unittest.TestCase):
 
     def test_install_completions_fish_and_zsh(self):
         """Verify install_completions writes proper files in mock home directory."""
-        from code_exec_completions import install_completions
+        from code_exec.core.completions import install_completions
 
         fake_home = self.test_root / "fake_home"
         fake_home.mkdir(parents=True, exist_ok=True)
@@ -284,13 +284,13 @@ class TestImprovements(unittest.TestCase):
             self.assertEqual(code, 0)
             self.assertIn("_code_exec_completions", mock_out.getvalue())
 
-        with patch("code_exec_completions.install_completions", return_value=(True, "zsh", "/mock/path")):
+        with patch("code_exec.core.completions.install_completions", return_value=(True, "zsh", "/mock/path")):
             code = main(["--install-completions"])
             self.assertEqual(code, 0)
 
     def test_watch_mode_detects_and_applies_plan(self):
         """Verify watch mode polls clipboard, detects plan, and applies when confirmed."""
-        from code_exec_watch import watch_clipboard
+        from code_exec.runtime.watch import watch_clipboard
         from unittest.mock import MagicMock
 
         mock_args = MagicMock()
@@ -315,8 +315,8 @@ class TestImprovements(unittest.TestCase):
 
         applied_ops = []
 
-        with patch("code_exec_watch.get_clipboard", side_effect=get_clip_side_effect), \
-             patch("code_exec_watch.time.sleep", return_value=None):
+        with patch("code_exec.runtime.watch.get_clipboard", side_effect=get_clip_side_effect), \
+             patch("code_exec.runtime.watch.time.sleep", return_value=None):
             code = watch_clipboard(
                 mock_args,
                 self.test_root,
@@ -333,7 +333,7 @@ class TestImprovements(unittest.TestCase):
 
     def test_watch_mode_auto_apply_yes(self):
         """Verify watch mode with --yes applies immediately without confirmation prompt."""
-        from code_exec_watch import watch_clipboard
+        from code_exec.runtime.watch import watch_clipboard
         from unittest.mock import MagicMock
 
         mock_args = MagicMock()
@@ -351,8 +351,8 @@ class TestImprovements(unittest.TestCase):
         mock_ui.palette = ui.palette
         applied_ops = []
 
-        with patch("code_exec_watch.get_clipboard", side_effect=lambda: clips.pop(0) if clips else sample_plan), \
-             patch("code_exec_watch.time.sleep", return_value=None):
+        with patch("code_exec.runtime.watch.get_clipboard", side_effect=lambda: clips.pop(0) if clips else sample_plan), \
+             patch("code_exec.runtime.watch.time.sleep", return_value=None):
             code = watch_clipboard(
                 mock_args,
                 self.test_root,
@@ -371,7 +371,7 @@ class TestImprovements(unittest.TestCase):
 
     def test_watch_mode_notifies_error_on_failure(self):
         """Verify watch mode triggers watch_plan_error when plan application fails."""
-        from code_exec_watch import watch_clipboard
+        from code_exec.runtime.watch import watch_clipboard
         from unittest.mock import MagicMock
 
         mock_args = MagicMock()
@@ -389,8 +389,8 @@ class TestImprovements(unittest.TestCase):
         mock_ui = MagicMock()
         mock_ui.palette = ui.palette
 
-        with patch("code_exec_watch.get_clipboard", side_effect=lambda: clips.pop(0) if clips else sample_plan), \
-             patch("code_exec_watch.time.sleep", return_value=None):
+        with patch("code_exec.runtime.watch.get_clipboard", side_effect=lambda: clips.pop(0) if clips else sample_plan), \
+             patch("code_exec.runtime.watch.time.sleep", return_value=None):
             code = watch_clipboard(
                 mock_args,
                 self.test_root,
@@ -404,11 +404,11 @@ class TestImprovements(unittest.TestCase):
             self.assertEqual(code, 0)
             mock_ui.watch_plan_error.assert_called_once()
 
-    @patch("code_exec_errors.set_clipboard")
+    @patch("code_exec.core.errors.set_clipboard")
     def test_watch_mode_notifies_validation_error(self, _copy):
         """Verify watch mode triggers watch_validation_error when preflight raises OpError."""
-        from code_exec_watch import watch_clipboard
-        from code_exec_types import OpError
+        from code_exec.runtime.watch import watch_clipboard
+        from code_exec.core.types import OpError
         from unittest.mock import MagicMock
 
         mock_args = MagicMock()
@@ -423,8 +423,8 @@ class TestImprovements(unittest.TestCase):
         def failing_preflight(ops):
             raise OpError("File already exists")
 
-        with patch("code_exec_watch.get_clipboard", side_effect=lambda: clips.pop(0) if clips else sample_plan), \
-             patch("code_exec_watch.time.sleep", return_value=None):
+        with patch("code_exec.runtime.watch.get_clipboard", side_effect=lambda: clips.pop(0) if clips else sample_plan), \
+             patch("code_exec.runtime.watch.time.sleep", return_value=None):
             code = watch_clipboard(
                 mock_args,
                 self.test_root,
@@ -439,17 +439,17 @@ class TestImprovements(unittest.TestCase):
             mock_ui.watch_validation_error.assert_called_once()
 
     def test_watch_copies_extraction_error_once_and_only_for_real_plans(self):
-        from code_exec_watch import watch_clipboard
+        from code_exec.runtime.watch import watch_clipboard
         from unittest.mock import MagicMock
 
         def run(clip):
             clips = ["Initial", clip]
             mock_ui = MagicMock()
             mock_ui.palette = ui.palette
-            with patch("code_exec_watch.get_clipboard", side_effect=lambda: clips.pop(0) if clips else clip), \
-                 patch("code_exec_watch.get_clipboard_change_count", return_value=None), \
-                 patch("code_exec_watch.time.sleep", return_value=None), \
-                 patch("code_exec_errors.set_clipboard") as copy:
+            with patch("code_exec.runtime.watch.get_clipboard", side_effect=lambda: clips.pop(0) if clips else clip), \
+                 patch("code_exec.runtime.watch.get_clipboard_change_count", return_value=None), \
+                 patch("code_exec.runtime.watch.time.sleep", return_value=None), \
+                 patch("code_exec.core.errors.set_clipboard") as copy:
                 watch_clipboard(MagicMock(), self.test_root, mock_ui, preflight_fn=None,
                                 apply_plan_fn=None, generate_diff_fn=None, poll_interval=0, max_loops=3)
             return copy
@@ -461,7 +461,7 @@ class TestImprovements(unittest.TestCase):
 
     def test_watch_detects_plan_already_on_clipboard_at_startup(self):
         """Verify watch mode immediately detects a plan that was already copied before watch started."""
-        from code_exec_watch import watch_clipboard
+        from code_exec.runtime.watch import watch_clipboard
         from unittest.mock import MagicMock
 
         mock_args = MagicMock()
@@ -477,8 +477,8 @@ class TestImprovements(unittest.TestCase):
         mock_ui = MagicMock()
         mock_ui.palette = ui.palette
 
-        with patch("code_exec_watch.get_clipboard", return_value=sample_plan), \
-             patch("code_exec_watch.time.sleep", return_value=None):
+        with patch("code_exec.runtime.watch.get_clipboard", return_value=sample_plan), \
+             patch("code_exec.runtime.watch.time.sleep", return_value=None):
             code = watch_clipboard(
                 mock_args,
                 self.test_root,
@@ -495,7 +495,7 @@ class TestImprovements(unittest.TestCase):
 
     def test_watch_detects_duplicate_copy_via_change_count(self):
         """Verify that copying the exact same text again triggers detection if changeCount changed."""
-        from code_exec_watch import watch_clipboard
+        from code_exec.runtime.watch import watch_clipboard
         from unittest.mock import MagicMock
 
         mock_args = MagicMock()
@@ -514,9 +514,9 @@ class TestImprovements(unittest.TestCase):
         # changeCount increments from 100 on startup to 101 on loop 1, and 102 on loop 2
         counts = [100, 101, 102]
 
-        with patch("code_exec_watch.get_clipboard", return_value=sample_plan), \
-             patch("code_exec_watch.get_clipboard_change_count", side_effect=lambda: counts.pop(0) if counts else 102), \
-             patch("code_exec_watch.time.sleep", return_value=None):
+        with patch("code_exec.runtime.watch.get_clipboard", return_value=sample_plan), \
+             patch("code_exec.runtime.watch.get_clipboard_change_count", side_effect=lambda: counts.pop(0) if counts else 102), \
+             patch("code_exec.runtime.watch.time.sleep", return_value=None):
             code = watch_clipboard(
                 mock_args,
                 self.test_root,
@@ -534,7 +534,7 @@ class TestImprovements(unittest.TestCase):
 
     def test_watch_warns_on_malformed_plan_block(self):
         """Verify that when the clipboard contains a code_exec fence that fails extraction, a warning is raised."""
-        from code_exec_watch import watch_clipboard
+        from code_exec.runtime.watch import watch_clipboard
         from unittest.mock import MagicMock
 
         mock_args = MagicMock()
@@ -547,8 +547,8 @@ class TestImprovements(unittest.TestCase):
         mock_ui = MagicMock()
         mock_ui.palette = ui.palette
 
-        with patch("code_exec_watch.get_clipboard", side_effect=lambda: clips.pop(0) if clips else malformed), \
-             patch("code_exec_watch.time.sleep", return_value=None):
+        with patch("code_exec.runtime.watch.get_clipboard", side_effect=lambda: clips.pop(0) if clips else malformed), \
+             patch("code_exec.runtime.watch.time.sleep", return_value=None):
             code = watch_clipboard(
                 mock_args,
                 self.test_root,
@@ -566,13 +566,13 @@ class TestImprovements(unittest.TestCase):
 
     def test_send_notification_runs_safely(self):
         """Each supported notification backend works without host dependencies."""
-        from code_exec_ui import send_notification
+        from code_exec.ui.terminal import send_notification
         for platform, executable in (("darwin", "osascript"), ("linux", "notify-send"), ("win32", "powershell")):
             with self.subTest(platform=platform), \
-                 patch("code_exec_ui_notify.sys.platform", platform), \
-                 patch("code_exec_ui_notify.shutil.which", return_value="/mock/notify-send"), \
-                 patch("code_exec_ui_notify.play_system_sound"), \
-                 patch("code_exec_ui_notify.subprocess.run") as mock_run:
+                 patch("code_exec.ui.notify.sys.platform", platform), \
+                 patch("code_exec.ui.notify.shutil.which", return_value="/mock/notify-send"), \
+                 patch("code_exec.ui.notify.play_system_sound"), \
+                 patch("code_exec.ui.notify.subprocess.run") as mock_run:
                 mock_run.return_value.returncode = 0
                 res = send_notification("code-exec test", "test message", subtitle="Sub", is_error=False)
                 self.assertTrue(res)
@@ -581,37 +581,37 @@ class TestImprovements(unittest.TestCase):
 
     def test_send_notification_without_linux_backend_returns_false(self):
         """Headless Linux does not require a desktop notification utility."""
-        from code_exec_ui import send_notification
-        with patch("code_exec_ui_notify.sys.platform", "linux"), \
-             patch("code_exec_ui_notify.shutil.which", return_value=None), \
-             patch("code_exec_ui_notify.play_system_sound"), \
-             patch("code_exec_ui_notify.subprocess.run") as mock_run:
+        from code_exec.ui.terminal import send_notification
+        with patch("code_exec.ui.notify.sys.platform", "linux"), \
+             patch("code_exec.ui.notify.shutil.which", return_value=None), \
+             patch("code_exec.ui.notify.play_system_sound"), \
+             patch("code_exec.ui.notify.subprocess.run") as mock_run:
             self.assertFalse(send_notification("code-exec test", "test message"))
             mock_run.assert_not_called()
 
     def test_send_notification_launch_errors_return_false(self):
         """Missing executables and timeouts must not break the caller."""
-        from code_exec_ui import send_notification
+        from code_exec.ui.terminal import send_notification
         for error in (FileNotFoundError("tool missing"), subprocess.TimeoutExpired("notification", 3)):
             with self.subTest(error=error), \
-                 patch("code_exec_ui_notify.sys.platform", "linux"), \
-                 patch("code_exec_ui_notify.shutil.which", return_value="/mock/notify-send"), \
-                 patch("code_exec_ui_notify.play_system_sound"), \
-                 patch("code_exec_ui_notify.subprocess.run", side_effect=error):
+                 patch("code_exec.ui.notify.sys.platform", "linux"), \
+                 patch("code_exec.ui.notify.shutil.which", return_value="/mock/notify-send"), \
+                 patch("code_exec.ui.notify.play_system_sound"), \
+                 patch("code_exec.ui.notify.subprocess.run", side_effect=error):
                 self.assertFalse(send_notification("code-exec test", "test message"))
 
     def test_ui_menu_option_w_launches_watch(self):
         """Verify that selecting 'w' from the interactive menu launches watch mode."""
         with patch.object(ui, "interactive_menu", return_value="w"):
             with patch("sys.stdin.isatty", return_value=True):
-                with patch("code_exec_watch.watch_clipboard", return_value=0) as mock_watch:
+                with patch("code_exec.runtime.watch.watch_clipboard", return_value=0) as mock_watch:
                     code = main([])
                     self.assertEqual(code, 0)
                     mock_watch.assert_called_once()
 
     def test_generate_skeleton_go(self):
         """Verify Go skeleton extracts package, structs, interfaces, and methods."""
-        from code_exec_plan_export import generate_skeleton
+        from code_exec.plan.export import generate_skeleton
 
         go_code = (
             "package main\n\n"
@@ -639,7 +639,7 @@ class TestImprovements(unittest.TestCase):
 
     def test_generate_skeleton_rust(self):
         """Verify Rust skeleton extracts structs, enums, traits, impls, and functions."""
-        from code_exec_plan_export import generate_skeleton
+        from code_exec.plan.export import generate_skeleton
 
         rs_code = (
             "use std::collections::HashMap;\n\n"
@@ -666,7 +666,7 @@ class TestImprovements(unittest.TestCase):
 
     def test_generate_skeleton_java_and_kotlin(self):
         """Verify Java and Kotlin skeletons extract classes, interfaces, and methods."""
-        from code_exec_plan_export import generate_skeleton
+        from code_exec.plan.export import generate_skeleton
 
         java_code = (
             "package com.example.app;\n\n"
@@ -699,7 +699,7 @@ class TestImprovements(unittest.TestCase):
 
     def test_generate_skeleton_cpp_ruby_php(self):
         """Verify C++, Ruby, and PHP skeleton extractions."""
-        from code_exec_plan_export import generate_skeleton
+        from code_exec.plan.export import generate_skeleton
 
         # C++
         cpp_code = (
@@ -746,7 +746,7 @@ class TestImprovements(unittest.TestCase):
 
     def test_apply_plan_copies_summary_to_clipboard(self):
         """Verify apply_plan copies a deduplicated execution summary to the clipboard."""
-        from code_exec_execution import apply_plan
+        from code_exec.runtime.execution import apply_plan
 
         target_file = self.test_root / "summary_target.txt"
         target_file.write_text("before\n", encoding="utf-8")
@@ -770,11 +770,11 @@ class TestImprovements(unittest.TestCase):
         ops = parse_operations(plan)
         copied = {}
 
-        with patch("code_exec_types.ROOT", self.test_root), \
-             patch("code_exec_fs.ROOT", self.test_root), \
-             patch("code_exec_fs.BACKUP_ROOT", self.test_root / ".code_exec" / "backups"), \
-             patch("code_exec_execution.ROOT", self.test_root), \
-             patch("code_exec_execution.set_clipboard", side_effect=lambda txt: copied.update(val=txt)):
+        with patch("code_exec.core.types.ROOT", self.test_root), \
+             patch("code_exec.io.fs.ROOT", self.test_root), \
+             patch("code_exec.io.fs.BACKUP_ROOT", self.test_root / ".code_exec" / "backups"), \
+             patch("code_exec.runtime.execution.ROOT", self.test_root), \
+             patch("code_exec.runtime.execution.set_clipboard", side_effect=lambda txt: copied.update(val=txt)):
             rc = apply_plan(ops, timeout=10, no_commit=True)
 
         self.assertEqual(rc, 0)

@@ -14,12 +14,16 @@ if (-not $pythonCmd) {
 }
 
 # 2. Target installation directory
-$localDir = (Get-Item -Path "." -ErrorAction SilentlyContinue).FullName
 $repoUrl = "https://github.com/Antonino545/code_exec.git"
 
-if (Test-Path ".\code_exec.py") {
-    $installDir = $localDir
-    Write-Host "Detected local repository at: $installDir" -ForegroundColor Green
+# The command gets its own copy, so editing a checkout cannot break it. -Dev runs the checkout itself.
+if ($args -contains "-Dev") {
+    $installDir = $PSScriptRoot
+    if (-not $installDir -or -not (Test-Path (Join-Path $installDir "code_exec.py"))) {
+        Write-Error "-Dev must be run from a code_exec checkout: .\install.ps1 -Dev"
+        exit 1
+    }
+    Write-Host "Development install: code-exec runs directly from $installDir" -ForegroundColor Yellow
 } else {
     $installDir = Join-Path $env:LOCALAPPDATA "code-exec"
     if (Test-Path (Join-Path $installDir ".git")) {

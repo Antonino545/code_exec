@@ -11,16 +11,16 @@ import unittest
 from unittest.mock import patch
 from pathlib import Path
 
-from code_exec_types import Operation, OpError, ROOT
-from code_exec_fs import (
+from code_exec.core.types import Operation, OpError, ROOT
+from code_exec.io.fs import (
     BACKUP_ROOT,
     RealFS,
     safe_path,
     undo_last_run,
 )
-from code_exec_matcher import find_unique, _adjust_indentation
-from code_exec_sandbox import validate_run_command
-from code_exec import apply_plan, execute
+from code_exec.plan.matcher import find_unique, _adjust_indentation
+from code_exec.runtime.sandbox import validate_run_command
+from code_exec.cli import apply_plan, execute
 
 
 class TestResilienceAndSecurity(unittest.TestCase):
@@ -243,8 +243,8 @@ class TestResilienceAndSecurity(unittest.TestCase):
 
     def test_clipboard_error_feedback_integration(self):
         from unittest.mock import patch
-        from code_exec import copy_error_to_clipboard
-        with patch("code_exec.set_clipboard") as mock_set:
+        from code_exec.cli import copy_error_to_clipboard
+        with patch("code_exec.cli.set_clipboard") as mock_set:
             copy_error_to_clipboard("ERR|SEARCH_NOT_FOUND|foo.py")
             mock_set.assert_called_once()
             clipboard_content = mock_set.call_args[0][0]
@@ -255,11 +255,11 @@ class TestResilienceAndSecurity(unittest.TestCase):
 
     def test_generate_commit_prompt(self):
         from unittest.mock import patch, MagicMock
-        from code_exec import generate_commit_prompt
+        from code_exec.cli import generate_commit_prompt
         fake_diff = MagicMock(stdout="diff --git a/test.py b/test.py\n+new_feature = True\n")
         fake_status = MagicMock(stdout="?? untracked_file.txt\n")
         with patch("subprocess.run", side_effect=[fake_diff, fake_status]):
-            with patch("code_exec.set_clipboard") as mock_set:
+            with patch("code_exec.cli.set_clipboard") as mock_set:
                 prompt, tokens, dump_file = generate_commit_prompt()
                 self.assertIn("Generate a concise, scoped conventional commit message", prompt)
                 self.assertIn("+new_feature = True", prompt)
@@ -271,7 +271,7 @@ class TestResilienceAndSecurity(unittest.TestCase):
 
     def test_perform_git_commit_standalone_success(self):
         from unittest.mock import patch, MagicMock
-        from code_exec import perform_git_commit
+        from code_exec.cli import perform_git_commit
         status_mock = MagicMock(stdout=" M file.py\n")
         cached_mock = MagicMock(stdout="file.py\n")
         commit_mock = MagicMock(stdout="[main abc1234] feat: standalone\n")
@@ -282,7 +282,7 @@ class TestResilienceAndSecurity(unittest.TestCase):
 
     def test_perform_git_commit_standalone_clean(self):
         from unittest.mock import patch, MagicMock
-        from code_exec import perform_git_commit
+        from code_exec.cli import perform_git_commit
         status_mock = MagicMock(stdout="")
         with patch("subprocess.run", return_value=status_mock):
             success, msg = perform_git_commit("feat: standalone", [])
@@ -474,7 +474,7 @@ class TestResilienceAndSecurity(unittest.TestCase):
     @patch("sys.stdin.isatty", return_value=True)
     def test_realfs_run_interactive_prompt_accept_and_deny(self, _isatty):
         from unittest.mock import patch, MagicMock
-        from code_exec_types import CommandFailed
+        from code_exec.core.types import CommandFailed
 
         fs = RealFS(timeout=5)
 
@@ -508,7 +508,7 @@ class TestResilienceAndSecurity(unittest.TestCase):
     def test_realfs_run_output_copied_to_clipboard(self):
         import io
         from unittest.mock import patch, MagicMock
-        from code_exec_types import CommandFailed
+        from code_exec.core.types import CommandFailed
 
         fs = RealFS(timeout=5)
         mock_proc = MagicMock()
@@ -516,7 +516,7 @@ class TestResilienceAndSecurity(unittest.TestCase):
         mock_proc.stdout = io.StringIO("Test run output line 1\nTest run output line 2\n")
 
         copied = []
-        with patch("code_exec_parser.set_clipboard", side_effect=lambda txt: copied.append(txt)), \
+        with patch("code_exec.plan.parser.set_clipboard", side_effect=lambda txt: copied.append(txt)), \
              patch("subprocess.Popen", return_value=mock_proc):
             fs.run("pytest")
             self.assertEqual(len(copied), 1)
@@ -527,7 +527,7 @@ class TestResilienceAndSecurity(unittest.TestCase):
         mock_proc_fail.wait.return_value = 1
         mock_proc_fail.stdout = io.StringIO("FAILED (failures=1)\n")
 
-        with patch("code_exec_parser.set_clipboard"), \
+        with patch("code_exec.plan.parser.set_clipboard"), \
              patch("subprocess.Popen", return_value=mock_proc_fail):
             with self.assertRaises(CommandFailed) as ctx:
                 fs.run("pytest")

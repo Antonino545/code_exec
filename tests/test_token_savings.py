@@ -4,12 +4,12 @@ import unittest
 from pathlib import Path
 from unittest.mock import MagicMock, patch
 
-import code_exec
-import code_exec_fs
-import code_exec_types
+import code_exec.cli as code_exec
+import code_exec.io.fs as code_exec_fs
+import code_exec.core.types as code_exec_types
 
-from code_exec_execution import _trim_output
-from code_exec_plan_export import (
+from code_exec.runtime.execution import _trim_output
+from code_exec.plan.export import (
     DEFAULT_IGNORE_PATTERNS,
     create_plan_bundle,
     generate_skeleton,

@@ -8,11 +8,11 @@ from contextlib import redirect_stderr, redirect_stdout
 from pathlib import Path
 from unittest.mock import MagicMock, patch
 
-import code_exec
-import code_exec_settings as settings
-from code_exec_policy import ALLOW, REMEMBER, RISKY, assess, classify_command
-from code_exec_sandbox import sandbox_available
-from code_exec_types import OpError, Operation
+import code_exec.cli as code_exec
+import code_exec.core.settings as settings
+from code_exec.runtime.policy import ALLOW, REMEMBER, RISKY, assess, classify_command
+from code_exec.runtime.sandbox import sandbox_available
+from code_exec.core.types import OpError, Operation
 
 
 class ClassifyTests(unittest.TestCase):
@@ -93,7 +93,7 @@ class CliTests(ProjectCase):
         plan.write_text(f"```code_exec\n{body}\n```\n")
         out = io.StringIO()
         with patch("sys.stdin.isatty", return_value=tty), patch("builtins.input", return_value=answer) as ask, \
-                patch("code_exec_execution.set_clipboard"), patch("code_exec_execution.copy_error_to_clipboard"), \
+                patch("code_exec.runtime.execution.set_clipboard"), patch("code_exec.runtime.execution.copy_error_to_clipboard"), \
                 redirect_stdout(out), redirect_stderr(out):
             code = code_exec.main(["-C", str(self.root), "--file", str(plan), *flags])
         return code, ask.call_count, out.getvalue()
@@ -130,7 +130,7 @@ class CliTests(ProjectCase):
     def test_always_saves_the_command(self):
         (self.root / "s.py").write_text("print('ok')\n")
         # This test is about saved approvals; some Linux hosts forbid `unshare`.
-        unwrapped = patch("code_exec_fs.build_sandboxed_command", side_effect=lambda cmd, _: (cmd, None))
+        unwrapped = patch("code_exec.io.fs.build_sandboxed_command", side_effect=lambda cmd, _: (cmd, None))
         unwrapped.start()
         self.addCleanup(unwrapped.stop)
         code, asked, _ = self.apply("RUN python3 s.py", answer="a")
@@ -140,9 +140,9 @@ class CliTests(ProjectCase):
 
     def test_approved_allow_listed_command_runs_as_before(self):
         """Without a sandbox auto mode asks, but must not add the network wrapper."""
-        with patch("code_exec_fs.sandbox_available", return_value=False), \
-                patch("code_exec.sandbox_available", return_value=False), \
-                patch("code_exec_fs.build_sandboxed_command", return_value=("true", None)) as build:
+        with patch("code_exec.io.fs.sandbox_available", return_value=False), \
+                patch("code_exec.cli.sandbox_available", return_value=False), \
+                patch("code_exec.io.fs.build_sandboxed_command", return_value=("true", None)) as build:
             code, asked, _ = self.apply("RUN pytest", answer="y")
         self.assertEqual((code, asked), (0, 1))
         build.assert_called_once_with("pytest", False)
@@ -158,7 +158,7 @@ class CliTests(ProjectCase):
 
 class WatchTests(ProjectCase):
     def watch(self, body, answer):
-        from code_exec_watch import watch_clipboard
+        from code_exec.runtime.watch import watch_clipboard
 
         plan = f"```code_exec\n{body}\n```"
         clips = ["initial", plan]
@@ -167,8 +167,8 @@ class WatchTests(ProjectCase):
         ui = MagicMock()
         ui.approve.return_value = answer
         applied = []
-        with patch("code_exec_watch.get_clipboard", side_effect=lambda: clips.pop(0) if clips else plan), \
-                patch("code_exec_watch.time.sleep"), redirect_stdout(io.StringIO()):
+        with patch("code_exec.runtime.watch.get_clipboard", side_effect=lambda: clips.pop(0) if clips else plan), \
+                patch("code_exec.runtime.watch.time.sleep"), redirect_stdout(io.StringIO()):
             watch_clipboard(args, self.root, ui, preflight_fn=lambda ops: (None, 0, {}),
                             apply_plan_fn=lambda ops, *a, **k: applied.append(k),
                             generate_diff_fn=lambda ops: "", poll_interval=0.01, max_loops=2)

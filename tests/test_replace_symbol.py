@@ -1,8 +1,8 @@
 import unittest
 
-from code_exec_parser import parse_operations
-from code_exec_symbols import find_symbols, replace_symbol
-from code_exec_types import OpError
+from code_exec.plan.parser import parse_operations
+from code_exec.plan.symbols import find_symbols, replace_symbol
+from code_exec.core.types import OpError
 
 # file name -> (source, symbol, new declaration)
 CASES = {

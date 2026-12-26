@@ -4,11 +4,11 @@ import unittest
 from pathlib import Path
 from unittest.mock import patch
 
-from code_exec_plan_export import (
+from code_exec.plan.export import (
     ExportCancelled, add_ignore_entries, create_plan_bundle, create_plan_folder, generate_skeleton, is_path_ignored, heavy_items,
 )
-from code_exec_ui import ui
-from code_exec_ui_messages import format_size
+from code_exec.ui.terminal import ui
+from code_exec.ui.messages import format_size
 
 
 class LargeExportTest(unittest.TestCase):
@@ -98,7 +98,7 @@ class LargeExportTest(unittest.TestCase):
         )
         for sizes, answers, expected in cases:
             with self.subTest(answers=answers), \
-                    patch("code_exec_ui_keys.supported", return_value=False), \
+                    patch("code_exec.ui.keys.supported", return_value=False), \
                     patch.object(ui, "prompt_choice", side_effect=answers) as prompt:
                 self.assertEqual(ui.review_large_export(sizes, ".code-exec-ignore"), expected)
                 self.assertEqual(prompt.call_count, len(answers))
@@ -111,8 +111,8 @@ class LargeExportTest(unittest.TestCase):
             ([" ", " ", "enter"], []), ([" ", "esc"], None),
         )
         for pressed, expected in cases:
-            with self.subTest(pressed=pressed), patch("code_exec_ui_keys.supported", return_value=True), \
-                    patch("code_exec_ui_keys.key_reader") as reader, patch("sys.stdout", io.StringIO()):
+            with self.subTest(pressed=pressed), patch("code_exec.ui.keys.supported", return_value=True), \
+                    patch("code_exec.ui.keys.key_reader") as reader, patch("sys.stdout", io.StringIO()):
                 reader.return_value.__enter__.return_value = iter(pressed).__next__
                 self.assertEqual(ui.review_large_export(two, ".code-exec-ignore"), expected)
 
@@ -173,7 +173,7 @@ class LargeExportTest(unittest.TestCase):
 
     def test_scan_animation_stops_before_the_card(self):
         with ui.scanning(), \
-                patch("code_exec_ui_keys.supported", return_value=False), \
+                patch("code_exec.ui.keys.supported", return_value=False), \
                 patch.object(ui, "prompt_choice", return_value=""), \
                 patch.object(ui, "_card", side_effect=lambda *a, **k: self.assertIsNone(ui._active_search)) as card:
             self.assertIsNotNone(ui._active_search)

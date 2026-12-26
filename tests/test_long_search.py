@@ -2,8 +2,8 @@ import time
 import unittest
 from unittest.mock import patch
 
-from code_exec_matcher import find_unique
-from code_exec_types import OpError
+from code_exec.plan.matcher import find_unique
+from code_exec.core.types import OpError
 
 
 class LongSearchSafetyTests(unittest.TestCase):
@@ -36,8 +36,8 @@ class LongSearchSafetyTests(unittest.TestCase):
     def test_a_short_approximate_match_is_never_reported_as_exact(self):
         needle = self.lines[5:25]
         needle[10] = "value_x = remembered_wrong()"
-        with patch("code_exec_matcher.FUZZY_RESOLVER", None), \
-                patch("code_exec_matcher.FUZZY_POLICY", "strict"), \
+        with patch("code_exec.plan.matcher.FUZZY_RESOLVER", None), \
+                patch("code_exec.plan.matcher.FUZZY_POLICY", "strict"), \
                 self.assertRaisesRegex(OpError, "content differs"):
             find_unique(self.doc, "\n".join(needle), "SEARCH", "f.py")
 
