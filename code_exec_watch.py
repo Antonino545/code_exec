@@ -39,6 +39,14 @@ _PLAN_SIGNAL_REGEX = re.compile(
 _PLAN_ATTEMPT_REGEX = re.compile(r"(?im)^\s*(?:(?:`{3,}|~{3,})\s*code[_-]?exec|CODE_EXEC_PLAN)")
 
 
+def _is_fetch_output(text: str) -> bool:
+    """True for the context payload copied to clipboard by handle_fetch_operations."""
+    stripped = text.lstrip()
+    return stripped.startswith("## Requested File Context") and (
+        "> The following file contents were requested via `FETCH` for accurate edits." in stripped[:240]
+    )
+
+
 def _copy_diagnostic(message: str) -> tuple[str, Any]:
     """
     Puts the retry prompt for the AI on the clipboard; nothing was applied.
@@ -74,7 +82,7 @@ def watch_clipboard(
         initial_clip = get_clipboard()
         # If the clipboard already contains a plan when watch starts,
         # do NOT lock last_hash so it immediately prompts and applies.
-        if initial_clip and has_plan(initial_clip):
+        if initial_clip and not _is_fetch_output(initial_clip) and has_plan(initial_clip):
             last_hash = ""
         else:
             last_hash = _clip_hash(initial_clip) if initial_clip else ""
@@ -114,6 +122,10 @@ def watch_clipboard(
         last_hash = curr_h
         if curr_cc is not None:
             last_change_count = curr_cc
+
+        # Ignore context payloads copied by code-exec FETCH itself.
+        if _is_fetch_output(current_clip):
+            continue
 
         # Quick pre-filter: does it contain code_exec markers, diffs, or plan keywords?
         if not _PLAN_SIGNAL_REGEX.search(current_clip):

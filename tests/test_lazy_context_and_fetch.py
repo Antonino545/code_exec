@@ -266,11 +266,11 @@ class TestLazyContextAndFetch(unittest.TestCase):
     def test_context_folder_automatically_added_to_git_exclude(self):
         gitignore = self.scratch / ".gitignore"
         gitignore.write_text("node_modules/\n", encoding="utf-8")
-        create_plan_folder(root=self.scratch, output_dirname="context", export_all=True)
-        create_plan_folder(root=self.scratch, output_dirname="context", export_all=True)
+        create_plan_folder(root=self.scratch, output_dirname="exported", export_all=True)
+        create_plan_folder(root=self.scratch, output_dirname="exported", export_all=True)
 
         exclude = (self.scratch / ".git" / "info" / "exclude").read_text(encoding="utf-8").splitlines()
-        self.assertEqual(exclude.count("context/"), 1)
+        self.assertEqual(exclude.count("exported/"), 1)
         self.assertEqual(exclude.count(".code_exec/"), 1)
         self.assertEqual(gitignore.read_text(encoding="utf-8"), "node_modules/\n")
 
@@ -290,9 +290,9 @@ class TestLazyContextAndFetch(unittest.TestCase):
                 patch("code_exec_fetch.set_clipboard"):
             handle_fetch_operations([op])
 
-        self.assertTrue((self.scratch / "context" / "FETCHED_CONTEXT.md").is_file())
+        self.assertTrue((self.scratch / ".code_exec" / "context" / "FETCHED_CONTEXT.md").is_file())
         exclude = (self.scratch / ".git" / "info" / "exclude").read_text(encoding="utf-8").splitlines()
-        self.assertIn("context/", exclude)
+        self.assertIn(".code_exec/", exclude)
 
     def test_code_exec_ignore_file_is_git_excluded_on_startup(self):
         (self.scratch / ".code-exec-ignore").write_text("artifacts/\n", encoding="utf-8")

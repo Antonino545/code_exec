@@ -1,0 +1,33 @@
+<!doctype html>
+<html lang="it">
+<head>
+  <meta charset="utf-8">
+  <title>code-exec Bridge</title>
+  <style>
+    body { width: 290px; margin: 0; padding: 12px; font-family: system-ui, sans-serif; font-size: 13px; background: #0f172a; color: #e2e8f0; }
+    label { display: block; margin-top: 8px; font-size: 12px; color: #94a3b8; }
+    input[type="text"], input[type="number"] { width: 100%; box-sizing: border-box; margin-top: 4px; padding: 6px; border-radius: 6px; border: 1px solid #334155; background: #1e293b; color: #f8fafc; }
+    .row { display: flex; align-items: center; justify-content: space-between; margin-top: 10px; }
+    button { margin-top: 10px; width: 100%; padding: 7px; border-radius: 6px; border: none; background: #2563eb; color: white; font-weight: 600; cursor: pointer; }
+    #status { margin-top: 8px; font-size: 12px; }
+    .ok { color: #6ee7b7; }
+    .err { color: #fca5a5; }
+  </style>
+</head>
+<body>
+  <strong>code-exec Bridge</strong>
+  <div class="row">
+    <label for="enabled" style="margin:0;">Abilita su Gemini</label>
+    <input type="checkbox" id="enabled" checked>
+  </div>
+  <div class="row">
+    <label for="autoSend" style="margin:0;">Invia output in automatico</label>
+    <input type="checkbox" id="autoSend">
+  </div>
+  <label for="port">Porta locale</label>
+  <input type="number" id="port" value="8765">
+  <button id="save">Salva e verifica</button>
+  <div id="status"></div>
+  <script src="popup.js"></script>
+</body>
+</html>

@@ -9,6 +9,7 @@ import stat
 import subprocess
 import sys
 import tempfile
+import threading
 from datetime import datetime
 from pathlib import Path
 
@@ -466,34 +467,75 @@ class RealFS(PlanFS):
 
         self.ran_commands.append(command if strict else actual_cmd)
         limit = self.timeout or None
+        stream_env = dict(run_env) if run_env is not None else os.environ.copy()
+        stream_env.setdefault("PYTHONUNBUFFERED", "1")
 
+        chunks: list[str] = []
+        timed_out = threading.Event()
+        timer: threading.Timer | None = None
         try:
-            with ui.running(f"Running {command}"):
-                result = subprocess.run(
-                    actual_cmd,
-                    shell=True,
-                    cwd=ROOT,
-                    timeout=limit,
-                    env=run_env,
-                    stdout=subprocess.PIPE,
-                    stderr=subprocess.STDOUT,
-                    text=True,
-                )
-        except subprocess.TimeoutExpired:
-            raise CommandFailed(
-                f"Command timed out after {self.timeout}s: {shown_cmd}"
-            ) from None
+            proc = subprocess.Popen(
+                actual_cmd,
+                shell=True,
+                cwd=ROOT,
+                env=stream_env,
+                stdout=subprocess.PIPE,
+                stderr=subprocess.STDOUT,
+                text=True,
+                bufsize=1,
+            )
+            if limit:
+                def _kill_on_timeout():
+                    timed_out.set()
+                    try:
+                        proc.kill()
+                    except OSError:
+                        pass
+
+                timer = threading.Timer(limit, _kill_on_timeout)
+                timer.daemon = True
+                timer.start()
+
+            try:
+                if proc.stdout is not None:
+                    for line in proc.stdout:
+                        chunks.append(line)
+                        sys.stdout.write(line)
+                        sys.stdout.flush()
+                returncode = proc.wait()
+            except KeyboardInterrupt:
+                try:
+                    proc.kill()
+                    proc.wait()
+                except OSError:
+                    pass
+                raise
+            finally:
+                if proc.stdout is not None:
+                    proc.stdout.close()
+                if timer is not None:
+                    timer.cancel()
         except OSError as exc:
             raise CommandFailed(f"Cannot execute command: {shown_cmd}: {exc}") from None
 
-        stdout_text = getattr(result, "stdout", "")
-        if isinstance(stdout_text, str) and stdout_text:
-            sys.stdout.write(stdout_text)
-            if not stdout_text.endswith("\n"):
-                sys.stdout.write("\n")
+        if timed_out.is_set():
+            raise CommandFailed(
+                f"Command timed out after {self.timeout}s: {shown_cmd}"
+            ) from None
+
+        stdout_text = "".join(chunks)
+        if stdout_text and not stdout_text.endswith("\n"):
+            sys.stdout.write("\n")
             sys.stdout.flush()
-            if stdout_text.strip():
-                self.ran_outputs.append(stdout_text.strip())
+        if stdout_text.strip():
+            self.ran_outputs.append(stdout_text.strip())
+
+        class _Result:
+            pass
+
+        result = _Result()
+        result.returncode = returncode
+        result.stdout = stdout_text
 
         combined_output = "\n\n".join(out for out in self.ran_outputs if out.strip())
         if combined_output.strip():

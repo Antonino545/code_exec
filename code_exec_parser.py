@@ -362,8 +362,29 @@ def _parse_instruction(lines: list[str], i: int) -> tuple[Operation, int]:
         rest = opener.group(1)
         inline_block = True
 
+    raw_target = rest.rstrip(":").strip()
+    if command in {"CREATE", "APPEND", "PREPEND", "PATCH"}:
+        is_quoted = (
+            len(raw_target) >= 2
+            and raw_target[0] == raw_target[-1]
+            and raw_target[0] in "\"'`"
+        )
+        if not is_quoted and re.search(r"\s", raw_target):
+            raise ValueError(
+                f"{command} expects a single file path (quote paths with spaces): {raw_target!r}"
+            )
+        has_opener = inline_block
+        if not has_opener:
+            j = i
+            while j < len(lines) and (not lines[j].strip() or lines[j].strip().startswith("#")):
+                j += 1
+            has_opener = j < len(lines) and bool(_OPEN_LINE.match(lines[j].strip()))
+        has_eof = any(ln.strip() == "END_OF_FILE" for ln in lines[i:])
+        if not has_opener and not has_eof:
+            raise ValueError(f"{command} requires a <<< ... >>> block or END_OF_FILE")
+
     for_exist = command != "CREATE"
-    path = _path(rest.rstrip(":").strip(), for_existing=for_exist)
+    path = _path(raw_target, for_existing=for_exist)
 
     if command in {"CREATE", "APPEND", "PREPEND", "PATCH"}:
         content, i = read_block(lines, i, inline_started=inline_block)

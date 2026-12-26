@@ -109,7 +109,7 @@ class PromptMixin:
         out.append(self.panel_bottom())
         return out
 
-    def _select(self, values, default, render, shortcuts, cancel) -> str | None:
+    def _select(self, values, default, render, shortcuts, cancel, toggle=None) -> str | None:
         """Arrow-key selection, or None when the terminal cannot do it."""
         if not keys.supported():
             return None
@@ -123,7 +123,7 @@ class PromptMixin:
             sys.stdout.flush()
 
         with keys.key_reader() as read:
-            return keys.select_value(values, default, render, read, write, shortcuts, cancel)
+            return keys.select_value(values, default, render, read, write, shortcuts, cancel, toggle)
 
     def _more_menu(self) -> str:
         """Expandable secondary menu (mode, theme, update, docs)."""

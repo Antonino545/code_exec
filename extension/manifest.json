@@ -1,0 +1,23 @@
+{
+  "manifest_version": 3,
+  "name": "code-exec Bridge",
+  "version": "0.1.0",
+  "description": "On-demand toolbar for code_exec plan blocks on Gemini with live SSE output.",
+  "permissions": ["storage"],
+  "host_permissions": [
+    "https://gemini.google.com/*",
+    "http://127.0.0.1/*"
+  ],
+  "action": {
+    "default_popup": "popup.html",
+    "default_title": "code-exec Bridge"
+  },
+  "content_scripts": [
+    {
+      "matches": ["https://gemini.google.com/*"],
+      "js": ["content.js"],
+      "css": ["content.css"],
+      "run_at": "document_idle"
+    }
+  ]
+}

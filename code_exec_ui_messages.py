@@ -14,6 +14,10 @@ def plural(count: int, noun: str) -> str:
     return f"{count} {noun}" if count == 1 else f"{count} {noun}s"
 
 
+def format_size(size_kb: float) -> str:
+    return f"{size_kb / 1024:.1f} MB" if size_kb >= 1024 else f"{size_kb:.1f} KB"
+
+
 class MessageMixin:
     """Status cards: results, watch events and errors."""
 
@@ -55,7 +59,7 @@ class MessageMixin:
                 c.AMBER,
             ),
             self._line(
-                f"Full file content ({line_count} lines, {size_kb} KB) appended to clipboard prompt.",
+                f"Full file content ({line_count} lines, {format_size(size_kb)}) appended to clipboard prompt.",
                 c.WHITE,
             ),
             self._line(""),
@@ -116,6 +120,96 @@ class MessageMixin:
         c = self.palette
         self._card("Commit skipped", "warn", [self._line(error, c.AMBER)])
 
+    def _mark_heavy(self, items: list[tuple[str, int]], total: int, ignore_file: str) -> list[str] | None | str:
+        """Arrow-key checklist for review_large_export, or "unsupported" on terminals without it."""
+        c = self.palette
+        marked: set[str] = set()
+        sizes = dict(items)
+        room = max(12, self._inner() - 27)
+
+        def render(current: str) -> list[str]:
+            rows = [self._line("Most of it comes from these. Mark what to leave out:", c.WHITE)]
+            for name, size in items:
+                here, on = name == current, name in marked
+                pointer = c.paint("❯", c.CORAL, bold=True) if here else " "
+                box = c.paint("[x]", c.GREEN, bold=True) if on else c.paint("[ ]", c.SLATE)
+                shown = sanitize(name).replace("\n", " ")
+                shown = shown if len(shown) <= room else "…" + shown[1 - room:]
+                weight = f"{format_size(size / 1024):>9} {size * 100 // max(total, 1):>3}%"
+                rows.append(f"{pointer} {box} {c.paint(weight, c.AMBER)}  {c.paint(shown, c.CORAL if here else c.WHITE)}")
+            left = format_size((total - sum(sizes[name] for name in marked)) / 1024)
+            rows.append(self._line(
+                f"Export size: {left}. Marked items are saved in {ignore_file}." if marked
+                else f"Nothing marked: the export stays at {left}.", c.SLATE,
+            ))
+            enter = f"leave out {len(marked)} and export" if marked else "export as is"
+            hints = self.key_hints([("↑↓", "move"), ("space", "mark"), ("enter", enter), ("esc", "cancel")])
+            title = self._title(f"Large export: {format_size(total / 1024)}", "warn")
+            return self._panel_lines(title, rows) + [self.glyphs("  " + hints)]
+
+        names = [name for name, _ in items]
+        cancelled = ""  # never a path
+        answer = self._select(
+            names, names[0], render, {"q": cancelled}, cancelled, toggle=lambda name: marked.symmetric_difference_update({name})
+        )
+        if answer is None:
+            return "unsupported"
+        return None if answer == cancelled else ["/" + name for name in names if name in marked]
+
+    def review_large_export(self, sizes: dict[str, int], ignore_file: str) -> list[str] | None:
+        """
+        Offers to add what makes an export heavy to the ignore file, before it is written.
+        Returns the patterns to add, [] to keep everything listed, or None to cancel.
+        """
+        from code_exec_plan_export import heavy_items, is_path_ignored
+
+        c = self.palette
+        self.stop_searching()  # the scan is over; its spinner must not draw over the card
+        items = heavy_items(sizes)
+        names = [name for name, _ in items]
+        total = sum(sizes.values())
+        marked = self._mark_heavy(items, total, ignore_file)
+        if marked != "unsupported":
+            return marked
+        lines = [self._line("Most of it comes from:", c.WHITE)]
+        for number, (name, size) in enumerate(items, 1):
+            shown = sanitize(name)
+            shown = shown if len(shown) <= 60 else "…" + shown[-59:]
+            weight = f"{format_size(size / 1024):>9} {size * 100 // max(total, 1):>3}%"
+            lines.append(self._line(f"{number}  {weight}  {shown}", c.AMBER))
+        lines.append(self._tip(f"Your choice is saved in {ignore_file}. Type q to cancel the export."))
+        self._card(f"Large export: {format_size(total / 1024)}", "warn", lines)
+
+        if len(names) == 1:
+            prompt = "Leave it out from now on? [y/N]"
+        else:
+            prompt = "Leave some of these out from now on? [y/N]"
+        which = f"Which ones? [{','.join(str(n) for n in range(1, len(names) + 1))}]"
+        while True:
+            answer = self.prompt_choice(prompt)
+            if answer.lower() in {"y", "yes"}:
+                if len(names) == 1:
+                    return ["/" + names[0]]
+                prompt = which
+                continue
+            if answer.lower() in {"q", "quit"}:
+                return None
+            if answer.lower() in {"", "n", "no"}:
+                return []
+            patterns: list[str] = []
+            unknown: list[str] = []
+            for part in filter(None, map(str.strip, answer.split(","))):
+                if part.isdecimal() and 1 <= int(part) <= len(names):
+                    patterns.append("/" + names[int(part) - 1])  # anchored: only this one, not namesakes
+                elif not part.isdecimal() and any(is_path_ignored(Path(name), False, [part]) for name in sizes):
+                    patterns.append(part)
+                else:
+                    unknown.append(part)
+            if patterns and not unknown:
+                return patterns
+            print(f"  No match for: {sanitize(', '.join(unknown) or answer)}")
+            prompt = which
+
     def plan_export_success(
         self,
         location: str,
@@ -127,9 +221,12 @@ class MessageMixin:
         compact: bool = False,
         copied_to_clipboard: bool = False,
         file_path: Path | None = None,
+        binary: int = 0,
+        ignore_added: list[str] | None = None,
+        ignored_list: str = "",
     ) -> None:
         c = self.palette
-        token_str = f"~{tokens:,} tokens ({size_kb} KB)"
+        token_str = f"~{tokens:,} tokens ({format_size(size_kb)})"
         mode_str = "compact skeleton (token saver)" if compact else "full context"
         lines = [
             self._kv("Location", c.paint(location, c.CYAN, bold=True)),
@@ -139,6 +236,12 @@ class MessageMixin:
             self._kv("Ignored", c.paint(plural(ignored, "file"), c.SLATE)),
             self._kv("Ignore file", c.paint(ignore_file, c.WHITE)),
         ]
+        if binary:
+            lines.insert(-1, self._kv("Binary", c.paint(f"{plural(binary, 'file')} skipped", c.SLATE)))
+        if ignored_list:
+            lines.insert(-1, self._kv("See which", c.paint(ignored_list, c.CYAN)))
+        if ignore_added:
+            lines.append(self._kv("Now ignored", c.paint(sanitize(", ".join(ignore_added)), c.WHITE)))
         if copied_to_clipboard and file_path:
             lines.append(self._tip("Bundle file attached to clipboard! Paste (Cmd+V/Ctrl+V) directly into AI chat (Gemini/Claude)."))
             lines.append(self._kv("File", c.paint(str(file_path), c.CYAN, bold=True)))
@@ -160,7 +263,7 @@ class MessageMixin:
             self._tip(tip_text),
         ]
         if is_large:
-            lines.append(self._kv("File", c.paint("context/FETCHED_CONTEXT.md", c.CYAN, bold=True)))
+            lines.append(self._kv("File", c.paint(".code_exec/context/FETCHED_CONTEXT.md", c.CYAN, bold=True)))
         self._card("Context Fetched", "ok", lines)
 
     def watch_started(self, root: Path) -> None:

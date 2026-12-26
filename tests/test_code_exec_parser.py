@@ -178,6 +178,14 @@ class NoPlanIsNotAnError(Base):
     def test_reply_with_only_unrelated_code(self):
         self.assertFalse(p.has_plan("Example:\n```javascript\nconsole.log('no plan');\n```\n"))
 
+    def test_sql_create_temp_table_is_not_a_plan(self):
+        sql = "CREATE TEMP TABLE route_edges AS\nSELECT * FROM edges;"
+        self.assertFalse(p.has_plan(sql))
+        self.assertEqual(ops(sql), [])
+        with_context = "## Requested File Context\n\n### `src/routing/db_network.py`\n" + sql
+        self.assertFalse(p.has_plan(with_context))
+        self.assertEqual(ops(with_context), [])
+
     def test_sentence_starting_with_command_word_is_not_a_plan(self):
         self.assertEqual(ops("Sure.\nRUN the tests now and tell me what happens."), [])
 
@@ -411,6 +419,20 @@ class StillStrict(Base):
                 with self.assertRaises(ValueError) as ctx:
                     p.parse_operations(bad)
                 self.assertIn("requires 'source -> destination'", str(ctx.exception))
+
+    def test_create_rejects_unquoted_multi_word_path(self):
+        with self.assertRaises(ValueError) as ctx:
+            p.parse_operations("CREATE TEMP TABLE route_edges AS\n<<<\nSELECT 1;\n>>>\n")
+        self.assertIn("single file path", str(ctx.exception).lower())
+
+    def test_create_without_delimiter_is_rejected(self):
+        with self.assertRaises(ValueError) as ctx:
+            p.parse_operations("CREATE sample.txt\nhello world\n")
+        self.assertIn("<<<", str(ctx.exception))
+
+    def test_create_with_quoted_path_containing_spaces_still_works(self):
+        r = p.parse_operations('CREATE "my folder/file.txt" <<<\nhello\n>>>\n')
+        self.assertEqual((r[0].command, r[0].args[0], r[0].data), ("CREATE", "my folder/file.txt", "hello"))
 
     def test_unclosed_blocks(self):
         cases = {

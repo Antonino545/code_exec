@@ -102,8 +102,8 @@ class TestImprovements(unittest.TestCase):
         (self.test_root / "hello.py").write_text("print('hello world')\n", encoding="utf-8")
         (self.test_root / "notes.txt").write_text("some notes\n", encoding="utf-8")
 
-        res = create_plan_bundle(root=self.test_root, output_file="PROJECT_CONTEXT.md")
-        bundle_path = self.test_root / "PROJECT_CONTEXT.md"
+        res = create_plan_bundle(root=self.test_root)
+        bundle_path = self.test_root / ".code_exec" / "PROJECT_CONTEXT.md"
 
         self.assertTrue(bundle_path.is_file())
         content = bundle_path.read_text(encoding="utf-8")
@@ -163,7 +163,7 @@ class TestImprovements(unittest.TestCase):
              patch("code_exec.set_clipboard_file", return_value=True):
             code = main(["-C", str(self.test_root), "bundle"])
             self.assertEqual(code, 0)
-            bundle_file = self.test_root / "PROJECT_CONTEXT.md"
+            bundle_file = self.test_root / ".code_exec" / "PROJECT_CONTEXT.md"
             self.assertTrue(bundle_file.is_file())
             self.assertIn("app.py", copied_text.get("val", ""))
 
@@ -203,22 +203,22 @@ class TestImprovements(unittest.TestCase):
     def test_export_cleans_prior_context_and_bundle(self):
         """Verify that context export and bundle export delete each other's old artifacts."""
         # 1. Start with an existing context/ directory and a bundle file
-        old_context_dir = self.test_root / "context"
+        old_context_dir = self.test_root / ".code_exec" / "context"
         old_context_dir.mkdir(parents=True, exist_ok=True)
         (old_context_dir / "stale.txt").write_text("old", encoding="utf-8")
 
-        old_bundle = self.test_root / "PROJECT_CONTEXT.md"
+        old_bundle = self.test_root / ".code_exec" / "PROJECT_CONTEXT.md"
         old_bundle.write_text("old bundle", encoding="utf-8")
 
         (self.test_root / "main.py").write_text("x = 1\n", encoding="utf-8")
 
         # Running create_plan_bundle should wipe context/
-        create_plan_bundle(root=self.test_root, output_file="PROJECT_CONTEXT.md")
+        create_plan_bundle(root=self.test_root)
         self.assertFalse(old_context_dir.exists())
         self.assertTrue(old_bundle.is_file())
 
         # Now running create_plan_folder should wipe PROJECT_CONTEXT.md
-        create_plan_folder(root=self.test_root, output_dirname="context")
+        create_plan_folder(root=self.test_root)
         self.assertTrue(old_context_dir.exists())
         self.assertFalse(old_bundle.exists())
 

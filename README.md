@@ -125,6 +125,10 @@ code-exec undo
 code-exec -c
 
 # Export single-file compact context bundle (auto-copies to clipboard!)
+# Binary files are skipped; above 1 MB it lists what is heavy and offers
+# to leave it out from then on. Everything it writes goes in .code_exec/:
+#   PROJECT_CONTEXT.md, ignore (what you left out), ignored_files.txt (what was skipped)
+# .gitignore and a .code-exec-ignore of your own apply as well
 code-exec bundle
 
 # Test files are listed by path only; outline them too when working on tests
