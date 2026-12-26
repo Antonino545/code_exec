@@ -51,6 +51,52 @@ class ShiftedRangeTests(unittest.TestCase):
         with self.assertRaisesRegex(OpError, "STALE_RANGE"):
             self.apply("a\nb\n", plan)
 
+    def test_parser_rejects_non_positive_and_inverted_ranges(self):
+        with self.assertRaisesRegex(ValueError, "positive"):
+            self.apply("a\nb\n", edit_range(0, 1, "a", "A"))
+        with self.assertRaisesRegex(ValueError, "start <= end"):
+            self.apply("a\nb\n", edit_range(2, 1, "b", "B"))
+        with self.assertRaisesRegex(OpError, "STALE_RANGE"):
+            self.apply("a\nb\n", edit_range(1, 5, "a\nb", "A"))
+
+    def test_crlf_file_preserves_line_endings_and_trailing_newline(self):
+        doc = "head\r\na\r\nb\r\n"
+        plan = "EDIT f.py\nSEARCH <<<\nhead\n>>>\nREPLACE <<<\nhead\none\ntwo\n>>>\n" + edit_range(3, 3, "b", "B")
+        result = self.apply(doc, plan)
+        self.assertEqual(result, "head\r\none\r\ntwo\r\na\r\nB\r\n")
+
+    def test_empty_replacement_deletes_shifted_range_lines(self):
+        doc = "head\nkeep\ndrop\ntail\n"
+        plan = "EDIT f.py\nSEARCH <<<\nhead\n>>>\nREPLACE <<<\nhead\n+1\n>>>\n" + edit_range(3, 3, "drop", "")
+        result = self.apply(doc, plan)
+        self.assertEqual(result, "head\n+1\nkeep\ntail\n")
+
+    def test_shifted_unique_range_applies_after_earlier_insert(self):
+        plan = "EDIT f.py\nSEARCH <<<\nhead\n>>>\nREPLACE <<<\nhead\nins\n>>>\n" + edit_range(2, 2, "target", "TARGET")
+        result = self.apply("head\ntarget\ntail\n", plan)
+        self.assertEqual(result, "head\nins\nTARGET\ntail\n")
+
+    def test_repeated_block_shifts_with_earlier_edit(self):
+        doc = "top\ndup\nmid\ndup\nend\n"
+        plan = "EDIT f.py\nSEARCH <<<\ntop\n>>>\nREPLACE <<<\ntop\nextra\n>>>\n" + edit_range(2, 2, "dup", "DUP")
+        result = self.apply(doc, plan)
+        self.assertEqual(result, "top\nextra\nDUP\nmid\ndup\nend\n")
+
+    def test_stale_range_hint_suggests_new_location_when_unshifted(self):
+        fs = MemoryFS("head\nother\ntarget\ntail\n")
+        fs.plan_originals = {}
+        plan = edit_range(2, 2, "target", "TARGET")
+        with tempfile.TemporaryDirectory() as tmp, \
+             patch.object(execution, "safe_path", return_value=Path(tmp) / "f.py"):
+            with self.assertRaisesRegex(OpError, "now at 3-3"):
+                for op in parse_operations(plan):
+                    execution.execute(op, fs)
+
+    def test_duplicate_tail_guard_rejects_long_repeated_following_line(self):
+        doc = "a\nb\nreturn result_value\n"
+        with self.assertRaisesRegex(OpError, "DUPLICATE_LINES"):
+            self.apply(doc, edit_range(2, 2, "b", "b\nreturn result_value"))
+
 
 if __name__ == "__main__":
     unittest.main()

@@ -22,6 +22,7 @@ from code_exec.runtime.sandbox import (
     sandbox_available,
     validate_run_command,
 )
+from code_exec.core.host import active_root_override
 from code_exec.core.settings import config_dir
 from code_exec.core.types import (
     CommandFailed,
@@ -37,6 +38,15 @@ from code_exec.ui.terminal import emit_event, ui
 
 BACKUP_ROOT = ROOT / ".code_exec" / "backups"
 MAX_BACKUP_HISTORY = 5
+
+
+def _current_root() -> Path:
+    return active_root_override() or ROOT
+
+
+def _current_backup_root() -> Path:
+    override = active_root_override()
+    return (override / ".code_exec" / "backups") if override is not None else BACKUP_ROOT
 
 def _default_file_mode() -> int:
     umask = os.umask(0)
@@ -67,27 +77,28 @@ def _sanitize_clipboard_output(text: str) -> str:
 
 def rel(path: Path) -> str:
     try:
-        return path.relative_to(ROOT).as_posix()
+        return path.relative_to(_current_root()).as_posix()
     except ValueError:
         return str(path)
 
 
 def safe_path(value: str, *, follow_leaf: bool = True) -> Path:
     """
-    Resolve a project-relative path, refusing anything outside ROOT, ROOT
-    itself, and protected names such as .git.
+    Resolve a project-relative path, refusing anything outside the active root,
+    the root itself, and protected names such as .git.
     """
     if not value or "\0" in value:
         raise OpError(f"ERR|INVALID_PATH|{value} - Empty or invalid path")
 
-    candidate = Path(os.path.normpath(os.path.join(ROOT, value)))
+    current_root = _current_root()
+    candidate = Path(os.path.normpath(os.path.join(current_root, value)))
 
     try:
         if follow_leaf:
             resolved = candidate.resolve()
         else:
             resolved = candidate.parent.resolve() / candidate.name
-        relative = resolved.relative_to(ROOT)
+        relative = resolved.relative_to(current_root)
     except (ValueError, OSError, RuntimeError):
         raise OpError(f"ERR|INVALID_PATH|{value} - Path outside project: {value}") from None
 
@@ -250,8 +261,9 @@ class VirtualFS(PlanFS):
             del self.state[key]
 
     def _mkparents(self, directory):
-        current = ROOT
-        for part in directory.relative_to(ROOT).parts:
+        root = _current_root()
+        current = root
+        for part in directory.relative_to(root).parts:
             current = current / part
             if self.lexists(current):
                 if not self.is_dir(current):
@@ -389,7 +401,7 @@ class RealFS(PlanFS):
     def _slot(self) -> Path:
         if self.backup_dir is None:
             ts = datetime.now().strftime("%Y%m%d_%H%M%S_%f")
-            self.backup_dir = BACKUP_ROOT / ts
+            self.backup_dir = _current_backup_root() / ts
             self.backup_dir.mkdir(parents=True, exist_ok=True)
         self._counter += 1
         return self.backup_dir / str(self._counter)
@@ -492,14 +504,15 @@ class RealFS(PlanFS):
         # Asking about an allow-listed command must not change how it runs.
         custom = needs_prompt
 
+        current_root = _current_root()
         remembered = command in self.remembered
         strict = False
         if command not in self.approved:
             if remembered:
                 # Saved approvals skip the question, but stay confined when possible.
-                strict = sandbox_available(ROOT) and classify_command(command)[0] != "risky"
+                strict = sandbox_available(current_root) and classify_command(command)[0] != "risky"
                 needs_prompt = needs_prompt and not strict
-            elif sandbox_available(ROOT):
+            elif sandbox_available(current_root):
                 strict = classify_command(command)[0] == ALLOW
                 needs_prompt = not strict
             else:
@@ -518,7 +531,7 @@ class RealFS(PlanFS):
                 raise CommandFailed(f"Execution denied by user for: {command}")
 
         if strict:
-            actual_cmd, run_env = build_strict_command(command, ROOT)
+            actual_cmd, run_env = build_strict_command(command, current_root)
             shown_cmd = f"{command} (sandboxed: no network, no writes outside the project)"
             self.auto_ran.append(command)
         else:
@@ -540,7 +553,7 @@ class RealFS(PlanFS):
             proc = subprocess.Popen(
                 actual_cmd,
                 shell=True,
-                cwd=ROOT,
+                cwd=current_root,
                 env=stream_env,
                 stdin=subprocess.DEVNULL,  # nobody can answer: a command that asks must not wait forever
                 stdout=subprocess.PIPE,
@@ -668,7 +681,7 @@ class RealFS(PlanFS):
         # Prune older backups beyond MAX_BACKUP_HISTORY
         try:
             backups = []
-            for directory in BACKUP_ROOT.iterdir():
+            for directory in _current_backup_root().iterdir():
                 if not directory.is_dir():
                     continue
                 try:
@@ -721,10 +734,11 @@ def _restore_entry(kind: str, path: Path, slot=None) -> None:
 
 def _saved_backups() -> list[Path]:
     """Backups that can be undone, oldest first."""
-    if not BACKUP_ROOT.exists():
+    backup_root = _current_backup_root()
+    if not backup_root.exists():
         return []
     return sorted(
-        (d for d in BACKUP_ROOT.iterdir() if d.is_dir() and (d / "manifest.json").exists()),
+        (d for d in backup_root.iterdir() if d.is_dir() and (d / "manifest.json").exists()),
         key=lambda d: d.name,
     )
 
@@ -744,7 +758,7 @@ def peek_undo() -> tuple[str, list[str]] | None:
 
 def undo_last_run() -> tuple[bool, str]:
     """Revert the newest saved plan, safely resuming a partial undo."""
-    if not BACKUP_ROOT.exists():
+    if not _current_backup_root().exists():
         return False, "No backups found (.code_exec/backups does not exist)."
     backups = _saved_backups()
     if not backups:

@@ -25,7 +25,7 @@ Inside the block: operations and their content only. No explanations or plan com
 ## 2. Workflow
 
 1. **Have the code?** Work only from files supplied in the context or returned by `FETCH`.
-2. **Missing something?** Send one batched `FETCH` block and wait. No project context at all: ask the user to run `code-exec bundle` (or `code-exec -b`) and paste the result.
+2. **Missing something?** Send one batched `FETCH` block and wait. When context arrives via `FETCHED_CONTEXT.md` or the browser extension (`code-exec serve` + **Add context**), work directly from it without asking for a new bundle. If there is no project context at all, ask the user to run `code-exec bundle` (or `code-exec -b`) and paste the result.
 3. **Do the work.** Do not ask for extra approval. Ask a question only if two readings of the request would give different edits.
 4. **Keep it focused** on the request: no unrelated cleanup, no speculative files.
 
@@ -114,7 +114,7 @@ import sys
 ```
 
 ### Exact lines: `EDIT_RANGE`
-Copy the range and the `EXPECT` text from a recent `FETCH`.
+Copy the range and the `EXPECT` text from a recent `FETCH`. Ranges must be positive with `start <= end` (otherwise the parser raises `ValueError`). Earlier edits in the same plan shift subsequent `EDIT_RANGE` calls only when the original lines match `EXPECT` verbatim; if unsure on long files, prefer small `EDIT` blocks.
 ````
 EDIT_RANGE src/service.py 24-25
 EXPECT <<<
@@ -139,6 +139,7 @@ FETCH src/components/Header.jsx:Header
 ## 6. Anti-hallucination rules
 
 ### Source text
+- **Large Markdown/text edits (> 25 lines):** split into smaller section-based `EDIT` blocks (3–8 unique anchor lines each) or use `EDIT_RANGE` after a fresh `FETCH`.
 - ❌ **NEVER write a SEARCH block from memory.** Copy the lines verbatim from the supplied code. If you do not have them, `FETCH`.
 - ❌ NEVER paraphrase, re-indent or reformat SEARCH lines.
 - ❌ NEVER anchor on a generic line (`pass`, `return`, `}`, a bare HTML tag).
@@ -180,7 +181,7 @@ The error is copied to the user's clipboard. Trust its line number, message and 
 | `SEARCH_AMBIGUOUS` | Add 1–3 unique lines around the anchor |
 | `SEARCH_TOO_BIG` | Use smaller edits, `REPLACE_SYMBOL` or `EDIT_RANGE` |
 | `ALREADY_APPLIED` | Drop that edit; send only what is missing |
-| `DUPLICATE_LINES` | Add the following lines to SEARCH, or remove them from REPLACE |
+| `DUPLICATE_LINES` | Add the following lines to SEARCH, or remove them from REPLACE (guard triggers on repeated tail lines of 8+ chars) |
 | `PLACEHOLDER` | Write every line, or edit a smaller region |
 | `LINE_NUMBERS` | Send plain code |
 | `SYNTAX_ERROR`, `FUZZY_SYNTAX_ERROR` | Fix indentation, bracket balance or quotes |

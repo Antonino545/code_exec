@@ -13,7 +13,11 @@ from collections import OrderedDict
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from typing import Any, Callable
+from urllib.error import URLError
+from urllib.parse import parse_qs, urlsplit
+from urllib.request import Request, urlopen
 
+from code_exec.core.host import use_project_root
 from code_exec.runtime.execution import apply_plan, generate_plan_diff, preflight
 from code_exec.io.fs import clear_thread_stop, is_thread_stopped, stop_thread_commands, undo_last_run
 from code_exec.io.git import perform_git_commit, uncommitted_paths
@@ -25,7 +29,6 @@ from code_exec.core.types import OpError, ROOT
 
 
 _ALLOWED_ORIGINS = ("https://gemini.google.com", "chrome-extension://")
-_EXEC_LOCK = threading.Lock()
 _MAX_PROJECT_CONTEXT_BYTES = 5 * 1024 * 1024
 _APPROVAL_TIMEOUT = 600  # seconds to answer before the plan is dropped
 _MAX_COMMITTABLE_JOBS = 50
@@ -59,7 +62,7 @@ class _Approval:
 
 
 class _StreamForwarder:
-    """Forwards writes and progress events to an SSE queue while keeping original stdout."""
+    """Forwards writes and progress events to an SSE queue without echoing normal output to the server terminal."""
 
     def __init__(self, orig, q: queue.Queue):
         self._orig = orig
@@ -78,10 +81,10 @@ class _StreamForwarder:
     def write(self, s: str) -> int:
         if s:
             self._q.put(("log", {"text": s}))
-        return self._orig.write(s)
+        return len(s)
 
     def flush(self) -> None:
-        self._orig.flush()
+        pass
 
     def __getattr__(self, name: str) -> Any:
         return getattr(self._orig, name)
@@ -121,13 +124,52 @@ def _read_project_context(root: Path) -> str:
     return bundle_path.read_text(encoding="utf-8")
 
 
-def _build_project_context(root: Path) -> str:
+def _build_project_context(root: Path, lock: threading.Lock | None = None) -> str:
     """Create a fresh bundle, as `code-exec bundle` does, and return it."""
     from code_exec.plan.export import create_plan_bundle
 
-    with _EXEC_LOCK:
-        create_plan_bundle(root=root)
+    if lock is not None:
+        with lock, use_project_root(root):
+            create_plan_bundle(root=root)
+    else:
+        with use_project_root(root):
+            create_plan_bundle(root=root)
     return _read_project_context(root)
+
+
+def _register_with_existing_server(port: int, roots: list[Path]) -> list[str] | None:
+    """If a code-exec bridge is already listening on `port`, register `roots` with it."""
+    base = f"http://127.0.0.1:{port}"
+    try:
+        with urlopen(f"{base}/health", timeout=2) as resp:
+            if resp.status != 200:
+                return None
+            health = json.loads(resp.read().decode("utf-8"))
+            if not isinstance(health, dict) or not health.get("ok") or "root" not in health:
+                return None
+    except (OSError, URLError, ValueError):
+        return None
+
+    updated_roots: list[str] = list(health.get("roots") or [health["root"]])
+    for target in roots:
+        body = json.dumps({"root": str(target)}).encode("utf-8")
+        req = Request(
+            f"{base}/roots",
+            data=body,
+            headers={
+                "Content-Type": "application/json",
+                "X-Code-Exec-Client": "extension",
+            },
+            method="POST",
+        )
+        try:
+            with urlopen(req, timeout=3) as resp:
+                data = json.loads(resp.read().decode("utf-8"))
+                if resp.status == 200 and isinstance(data, dict) and isinstance(data.get("roots"), list):
+                    updated_roots = data["roots"]
+        except (OSError, URLError, ValueError):
+            return None
+    return updated_roots
 
 
 def _in_git_repo(root: Path) -> bool:
@@ -147,12 +189,18 @@ def _run_job(
     approval: _Approval | None = None,
     on_changed: Callable[[list[str]], None] | None = None,
     worker_tid: int | None = None,
+    root_lock: threading.Lock | None = None,
 ) -> None:
     tid = worker_tid if worker_tid is not None else threading.get_ident()
     clear_thread_stop(tid)
     try:
         if action_mode == "undo":
-            ok, msg = undo_last_run()
+            if root_lock is not None:
+                with root_lock, use_project_root(root):
+                    ok, msg = undo_last_run()
+            else:
+                with use_project_root(root):
+                    ok, msg = undo_last_run()
             if ok:
                 job_q.put(("done", {"ok": True, "action": "undo", "message": msg}))
             else:
@@ -169,12 +217,12 @@ def _run_job(
             job_q.put(("error", {"message": "No operations found."}))
             return
 
-        reason, deferred, match_cache = preflight(operations)
-        sandbox_ok = sandbox_available(root)
-        remembered = allowed_commands(root)
-        needs = assess(operations, root, remembered, sandbox_ok)
-
-        diff_text = generate_plan_diff(operations, _match_cache=match_cache)
+        with use_project_root(root):
+            reason, deferred, match_cache = preflight(operations)
+            sandbox_ok = sandbox_available(root)
+            remembered = allowed_commands(root)
+            needs = assess(operations, root, remembered, sandbox_ok)
+            diff_text = generate_plan_diff(operations, _match_cache=match_cache)
         job_q.put((
             "preflight",
             {
@@ -213,7 +261,8 @@ def _run_job(
             if answer == "always" and not remember_commands(root, needs.rememberable):
                 job_q.put(("step", {"text": "Approved, but the choice could not be saved: you will be asked again."}))
 
-        with _EXEC_LOCK:
+        exec_guard = root_lock if root_lock is not None else threading.Lock()
+        with exec_guard, use_project_root(root):
             orig_stdout = sys.stdout
             forwarder = _StreamForwarder(orig_stdout, job_q)
             sys.stdout = forwarder
@@ -261,29 +310,68 @@ def _run_job(
             ))
         else:
             stopped = is_thread_stopped(tid)
+            err_msg = "Command stopped." if stopped else (forwarder.failure or f"Plan failed with exit code {rc}.")
+            if not stopped:
+                sys.stderr.write(f"[code-exec error] {err_msg}\n")
+                sys.stderr.flush()
             job_q.put(("error", {
-                "message": "Command stopped." if stopped else (forwarder.failure or f"Plan failed with exit code {rc}."),
+                "message": err_msg,
                 "exit_code": rc,
                 "stopped": stopped,
             }))
     except OpError as exc:
         stopped = is_thread_stopped(tid)
+        if not stopped:
+            sys.stderr.write(f"[code-exec error] {exc}\n")
+            sys.stderr.flush()
         job_q.put(("error", {"message": str(exc), "stopped": stopped}))
     except Exception as exc:
         stopped = is_thread_stopped(tid)
-        job_q.put(("error", {"message": f"{type(exc).__name__}: {exc}", "stopped": stopped}))
+        err_msg = f"{type(exc).__name__}: {exc}"
+        if not stopped:
+            sys.stderr.write(f"[code-exec error] {err_msg}\n")
+            sys.stderr.flush()
+        job_q.put(("error", {"message": err_msg, "stopped": stopped}))
     finally:
         clear_thread_stop(tid)
         job_q.put(("_end", {}))
 
 
-def serve(root: Path | None = None, port: int = 8765, timeout: int = 120) -> int:
+def serve(
+    root: Path | None = None,
+    port: int = 8765,
+    timeout: int = 120,
+    roots: list[Path] | None = None,
+) -> int:
     active_root = (root or ROOT).resolve()
+    registered_roots: list[Path] = [active_root]
+    for extra in (roots or []):
+        resolved_extra = Path(extra).resolve()
+        if resolved_extra.is_dir() and resolved_extra not in registered_roots:
+            registered_roots.append(resolved_extra)
+    root_locks: dict[Path, threading.Lock] = {r: threading.Lock() for r in registered_roots}
     jobs: dict[str, queue.Queue] = {}
     approvals: dict[str, _Approval] = {}
     job_threads: dict[str, int] = {}
-    committable: OrderedDict[str, list[str]] = OrderedDict()  # job id -> files it changed
+    committable: OrderedDict[str, tuple[Path, list[str]]] = OrderedDict()  # job id -> (root, files it changed)
     jobs_lock = threading.Lock()
+
+    def _lock_for(target: Path) -> threading.Lock:
+        with jobs_lock:
+            lock = root_locks.get(target)
+            if lock is None:
+                lock = threading.Lock()
+                root_locks[target] = lock
+            return lock
+
+    def _resolve_request_root(raw_root: Any) -> Path | None:
+        if not raw_root:
+            return active_root
+        candidate = Path(str(raw_root)).resolve()
+        with jobs_lock:
+            if candidate in registered_roots:
+                return candidate
+        return None
 
     class Handler(BaseHTTPRequestHandler):
         def log_message(self, fmt: str, *args: Any) -> None:
@@ -323,9 +411,10 @@ def serve(root: Path | None = None, port: int = 8765, timeout: int = 120) -> int
             self._send_json(403, {"error": "This is available only to the browser extension."})
             return False
 
-        def _send_context(self, read: Callable[[Path], str]) -> None:
+        def _send_context(self, read: Callable[[Path], str], target_root: Path | None = None) -> None:
+            resolved_target = target_root or active_root
             try:
-                content = read(active_root).encode("utf-8")
+                content = read(resolved_target).encode("utf-8")
             except FileNotFoundError as exc:
                 self._send_json(404, {"error": str(exc)})
             except PermissionError as exc:
@@ -371,12 +460,13 @@ def serve(root: Path | None = None, port: int = 8765, timeout: int = 120) -> int
             if not message:
                 self._send_json(400, {"error": "Write a commit message."})
                 return
-            with _EXEC_LOCK:
-                with jobs_lock:
-                    paths = committable.get(job_id)
-                if not paths:
-                    self._send_json(409, {"error": "These changes can no longer be committed from here."})
-                    return
+            with jobs_lock:
+                entry = committable.get(job_id)
+            if not entry:
+                self._send_json(409, {"error": "These changes can no longer be committed from here."})
+                return
+            commit_root, paths = entry
+            with _lock_for(commit_root), use_project_root(commit_root):
                 ok, output = perform_git_commit(message, paths)
                 if ok:
                     with jobs_lock:
@@ -395,15 +485,24 @@ def serve(root: Path | None = None, port: int = 8765, timeout: int = 120) -> int
             if not self._authorized():
                 return
             if self.path == "/health":
+                with jobs_lock:
+                    roots_list = [str(r) for r in registered_roots]
                 self._send_json(200, {
                     "ok": True,
                     "version": "1.3.0",
                     "root": str(active_root),
+                    "roots": roots_list,
                 })
                 return
             if self.path.split("?", 1)[0] == "/context":
                 if self._from_extension():
-                    self._send_context(_read_project_context)
+                    qs = parse_qs(urlsplit(self.path).query)
+                    requested = qs.get("root", [""])[0]
+                    target_root = _resolve_request_root(requested)
+                    if target_root is None:
+                        self._send_json(404, {"error": f"Unknown project root: {requested}"})
+                        return
+                    self._send_context(_read_project_context, target_root)
                 return
             if self.path.startswith("/events/"):
                 job_id = self.path.split("/events/", 1)[1].split("?", 1)[0].strip()
@@ -443,12 +542,9 @@ def serve(root: Path | None = None, port: int = 8765, timeout: int = 120) -> int
         def do_POST(self) -> None:
             if not self._authorized():
                 return
-            if self.path in {"/context", "/approve", "/commit", "/stop"} and not self._from_extension():
+            if self.path in {"/context", "/roots", "/approve", "/commit", "/stop"} and not self._from_extension():
                 return
-            if self.path == "/context":
-                self._send_context(_build_project_context)
-                return
-            if self.path not in {"/plan", "/approve", "/commit", "/stop"}:
+            if self.path not in {"/plan", "/context", "/roots", "/approve", "/commit", "/stop"}:
                 self._send_json(404, {"error": "Not found"})
                 return
             try:
@@ -459,6 +555,32 @@ def serve(root: Path | None = None, port: int = 8765, timeout: int = 120) -> int
                     raise ValueError("expected an object")
             except Exception as exc:
                 self._send_json(400, {"error": f"Invalid JSON: {exc}"})
+                return
+
+            if self.path == "/roots":
+                raw_root = str(payload.get("root", "")).strip()
+                if not raw_root:
+                    self._send_json(400, {"error": "Missing root path."})
+                    return
+                candidate = Path(raw_root).resolve()
+                if not candidate.is_dir():
+                    self._send_json(400, {"error": f"Directory does not exist: {raw_root}"})
+                    return
+                with jobs_lock:
+                    if candidate not in registered_roots:
+                        registered_roots.append(candidate)
+                        root_locks[candidate] = threading.Lock()
+                    roots_list = [str(r) for r in registered_roots]
+                self._send_json(200, {"ok": True, "root": str(candidate), "roots": roots_list})
+                return
+
+            if self.path == "/context":
+                target_root = _resolve_request_root(payload.get("root"))
+                if target_root is None:
+                    self._send_json(404, {"error": f"Unknown project root: {payload.get('root')}"})
+                    return
+                lock = _lock_for(target_root)
+                self._send_context(lambda r: _build_project_context(r, lock), target_root)
                 return
 
             if self.path == "/approve":
@@ -476,6 +598,11 @@ def serve(root: Path | None = None, port: int = 8765, timeout: int = 120) -> int
                 self._send_json(400, {"error": f"Unsupported mode: {action_mode}"})
                 return
 
+            target_root = _resolve_request_root(payload.get("root"))
+            if target_root is None:
+                self._send_json(404, {"error": f"Unknown project root: {payload.get('root')}"})
+                return
+
             plan_text = str(payload.get("plan", ""))
             job_id = uuid.uuid4().hex
             q: queue.Queue = queue.Queue()
@@ -486,7 +613,7 @@ def serve(root: Path | None = None, port: int = 8765, timeout: int = 120) -> int
 
             def remember_changes(paths: list[str]) -> None:
                 with jobs_lock:
-                    committable[job_id] = paths
+                    committable[job_id] = (target_root, paths)
                     while len(committable) > _MAX_COMMITTABLE_JOBS:
                         committable.popitem(last=False)
 
@@ -500,7 +627,17 @@ def serve(root: Path | None = None, port: int = 8765, timeout: int = 120) -> int
                     job_threads[job_id] = tid
                 started_evt.set()
                 try:
-                    _run_job(q, plan_text, action_mode, active_root, timeout, approval, remember_changes, worker_tid=tid)
+                    _run_job(
+                        q,
+                        plan_text,
+                        action_mode,
+                        target_root,
+                        timeout,
+                        approval,
+                        remember_changes,
+                        worker_tid=tid,
+                        root_lock=_lock_for(target_root),
+                    )
                 finally:
                     with jobs_lock:
                         approvals.pop(job_id, None)
@@ -511,15 +648,168 @@ def serve(root: Path | None = None, port: int = 8765, timeout: int = 120) -> int
             started_evt.wait(timeout=2)
             self._send_json(202, {"job_id": job_id})
 
-    server = ThreadingHTTPServer(("127.0.0.1", port), Handler)
-    print(f"\n  code-exec bridge listening on http://127.0.0.1:{port}")
-    print(f"  Project : {active_root}")
-    print("  Auth    : local origin check (no token required)")
-    print("  Press Ctrl+C to stop.\n")
+    def _print_banner(mode_label: str, roots_to_show: list[Path], active_count: int | None = None) -> None:
+        import re
+        import shutil
+        import time
+        import unicodedata
+
+        ansi_re = re.compile(r"\x1b\[[0-9;]*m")
+
+        def _vis_width(text: str) -> int:
+            plain = ansi_re.sub("", text)
+            return sum(2 if unicodedata.east_asian_width(ch) in ("W", "F") else 1 for ch in plain)
+
+        def _fit(text: str, limit: int) -> str:
+            if limit <= 0:
+                return ""
+            if _vis_width(text) <= limit:
+                return text
+            if limit == 1:
+                return "…"
+            out: list[str] = []
+            used = 0
+            for ch in text:
+                w = 2 if unicodedata.east_asian_width(ch) in ("W", "F") else 1
+                if used + w > limit - 1:
+                    break
+                out.append(ch)
+                used += w
+            return "".join(out) + "…"
+
+        use_color = sys.stdout.isatty()
+        green = "\033[38;2;74;222;128m" if use_color else ""
+        mint = "\033[38;2;134;239;172m" if use_color else ""
+        fg = "\033[38;2;226;232;240m" if use_color else ""
+        muted = "\033[38;2;148;163;184m" if use_color else ""
+        border = "\033[38;2;71;85;105m" if use_color else ""
+        bold = "\033[1m" if use_color else ""
+        reset = "\033[0m" if use_color else ""
+
+        cols = max(44, shutil.get_terminal_size(fallback=(96, 24)).columns)
+        inner_w = min(84, max(38, cols - 4))
+        content_w = max(24, inner_w - 4)
+
+        title_text = "code-exec"
+        endpoint_text = f"127.0.0.1:{port}"
+        status_label = _fit(mode_label, max(8, content_w - len(endpoint_text) - 5))
+
+        body_rows: list[tuple[str, str]] = [
+            (
+                f"{green}●{reset} {bold}{fg}{status_label}{reset}  {muted}{endpoint_text}{reset}",
+                f"● {status_label}  {endpoint_text}",
+            )
+        ]
+        for r in roots_to_show:
+            name = r.name or str(r)
+            path_str = str(r)
+            prefix = f"▸ {name}  "
+            avail = content_w - _vis_width(prefix) - 2
+            if avail >= 8:
+                short_path = _fit(path_str, avail)
+                styled = f"{green}▸{reset} {fg}{name}{reset}  {muted}({short_path}){reset}"
+                plain = f"▸ {name}  ({short_path})"
+            else:
+                plain = _fit(f"▸ {name}", content_w)
+                styled = f"{green}▸{reset} {fg}{_fit(name, max(1, content_w - 2))}{reset}"
+            body_rows.append((styled, plain))
+
+        if active_count is not None:
+            noun = "project" if active_count == 1 else "projects"
+            act_plain = _fit(f"{active_count} {noun} active", content_w)
+            body_rows.append((f"{mint}{act_plain}{reset}", act_plain))
+
+        def _top_border(title_slice: str, cursor: str = "") -> str:
+            label = f" {title_slice}{cursor} "
+            prefix = f"{border}╭─{reset}{bold}{green}{label}{reset}"
+            used = 2 + _vis_width(label)
+            fill = "─" * max(1, inner_w - used)
+            return f"{prefix}{border}{fill}╮{reset}"
+
+        def _box_line(styled: str, plain: str) -> str:
+            pad = " " * max(0, content_w - _vis_width(plain))
+            return f"{border}│{reset}  {styled}{pad}  {border}│{reset}"
+
+        def _bottom_border(progress: float = 1.0) -> str:
+            count = max(1, min(inner_w, int(round(inner_w * progress))))
+            seg = "─" * count
+            if count >= inner_w:
+                return f"{border}╰{seg}╯{reset}"
+            return f"{border}╰{seg}{reset}"
+
+        can_animate = use_color and hasattr(sys.stdout, "write")
+
+        def _redraw(lines: list[str], first: bool) -> None:
+            if not first:
+                sys.stdout.write(f"\033[{len(lines)}A\r")
+            for line in lines:
+                sys.stdout.write("\033[2K" + line + "\n")
+            sys.stdout.flush()
+
+        final_lines = [
+            _top_border(title_text),
+            *(_box_line(s, p) for s, p in body_rows),
+            _bottom_border(1.0),
+        ]
+
+        if not can_animate:
+            sys.stdout.write("\n" + "\n".join(final_lines) + "\n")
+            sys.stdout.flush()
+            return
+
+        sys.stdout.write("\n")
+        sys.stdout.flush()
+
+        for i in range(1, len(title_text) + 1):
+            _redraw([_top_border(title_text[:i], cursor="▏")], first=(i == 1))
+            time.sleep(0.035)
+
+        empty_row = _box_line("", "")
+        for step in (0.35, 0.7, 1.0):
+            _redraw(
+                [_top_border(title_text), *([empty_row] * len(body_rows)), _bottom_border(step)],
+                first=False,
+            )
+            time.sleep(0.04)
+
+        pulse_rows = [
+            (
+                f"{mint}◎{reset} {bold}{fg}{status_label}{reset}  {muted}{endpoint_text}{reset}",
+                f"◎ {status_label}  {endpoint_text}",
+            ),
+            *[("", "") for _ in body_rows[1:]],
+        ]
+        _redraw(
+            [_top_border(title_text), *(_box_line(s, p) for s, p in pulse_rows), _bottom_border(1.0)],
+            first=False,
+        )
+        time.sleep(0.09)
+
+        for count in range(1, len(body_rows) + 1):
+            visible = list(body_rows[:count]) + [("", "") for _ in range(len(body_rows) - count)]
+            _redraw(
+                [_top_border(title_text), *(_box_line(s, p) for s, p in visible), _bottom_border(1.0)],
+                first=False,
+            )
+            time.sleep(0.06)
+
+        _redraw(final_lines, first=False)
+        sys.stdout.write("\n")
+        sys.stdout.flush()
+
+    try:
+        server = ThreadingHTTPServer(("127.0.0.1", port), Handler)
+    except OSError:
+        updated_roots = _register_with_existing_server(port, registered_roots)
+        if updated_roots is not None:
+            _print_banner("attached", registered_roots, active_count=len(updated_roots))
+            return 0
+        raise
+    _print_banner("ready", registered_roots)
     try:
         server.serve_forever()
     except KeyboardInterrupt:
-        print("\n  Bridge stopped.\n")
+        pass
     finally:
         server.server_close()
     return 0

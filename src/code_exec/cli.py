@@ -176,6 +176,8 @@ def _main_impl(argv=None) -> int:
                         help="Disable desktop/system notifications in watch mode")
     parser.add_argument("--port", type=int, default=8765,
                         help="Port for 'code-exec serve' local bridge (default: 8765)")
+    parser.add_argument("--root", dest="extra_roots", action="append", default=[],
+                        help="Additional project root(s) to serve (repeatable)")
     args = parser.parse_args(argv)
 
     if args.version:
@@ -223,7 +225,8 @@ def _main_impl(argv=None) -> int:
         return _undo(args.yes)
     elif args.action == "serve":
         from code_exec.runtime.serve import serve
-        return serve(root=ROOT, port=args.port, timeout=args.timeout)
+        extra_roots = [Path(p) for p in args.extra_roots]
+        return serve(root=ROOT, port=args.port, timeout=args.timeout, roots=extra_roots)
     elif args.action in {"commit-prompt", "docommit", "commit"}:
         args.commit_prompt = True
         args.action = None

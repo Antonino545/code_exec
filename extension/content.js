@@ -7,7 +7,7 @@
   const MAX_FETCH_CLIPBOARD_CHARS = 18000;
 
   let settings = { enabled: true, autoSend: false, port: 8765 };
-  let projectStatus = { root: "", error: "", checking: true };
+  let projectStatus = { root: "", roots: [], error: "", checking: true };
   let projectStatusRequestId = 0;
   let savedRuns = [];
   let chatFolders = {};
@@ -70,17 +70,20 @@
         throw new Error("The server did not report a project folder.");
       }
       if (requestId !== projectStatusRequestId) return;
-      projectStatus = { root: data.root, error: "", checking: false };
+      const roots = Array.isArray(data.roots) && data.roots.length ? data.roots : [data.root];
+      projectStatus = { root: data.root, roots, error: "", checking: false };
     } catch (error) {
       if (requestId !== projectStatusRequestId) return;
       projectStatus = {
         root: "",
+        roots: [],
         error: error instanceof Error ? error.message : String(error),
         checking: false,
       };
     } finally {
       clearTimeout(timeout);
       const changed = previous.root !== projectStatus.root ||
+        previous.roots.join("\n") !== projectStatus.roots.join("\n") ||
         previous.error !== projectStatus.error ||
         previous.checking !== projectStatus.checking;
       if (requestId === projectStatusRequestId && changed) updateProjectIndicators();
@@ -725,8 +728,28 @@
     }
   }
 
+  function findStaleRangeFix(planText, errorText) {
+    if (!planText || !errorText) return null;
+    const stale = /ERR\|STALE_RANGE\|([^|\n]+)\|current lines (\d+)-(\d+) differ from EXPECT/.exec(errorText);
+    const hint = /The EXPECT lines are unchanged but now at (\d+)-(\d+): use EDIT_RANGE (\S+) (\d+)-(\d+)/.exec(errorText);
+    if (!stale || !hint || stale[1] !== hint[3]) return null;
+    const path = stale[1];
+    const oldRange = stale[2] + "-" + stale[3];
+    const newRange = hint[1] + "-" + hint[2];
+    const escapedPath = path.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+    const lineRe = new RegExp("^(EDIT_RANGE\\s+" + escapedPath + "\\s+)" + stale[2] + "-" + stale[3] + "(?=\\s|$)", "gm");
+    const matches = planText.match(lineRe);
+    if (!matches || matches.length !== 1) return null;
+    return {
+      path,
+      oldRange,
+      newRange,
+      fixedPlan: planText.replace(lineRe, "$1" + newRange),
+    };
+  }
+
   // `plan` is { key, title }: where to remember the result. `askEl` and `commitEl` are its boxes.
-  async function runPlan(planText, mode, logEl, statusEl, sendBtn, copyBtn, stopBtn, buttons, plan, askEl, commitEl) {
+  async function runPlan(planText, mode, logEl, statusEl, sendBtn, copyBtn, stopBtn, retryBtn, buttons, plan, askEl, commitEl) {
     await loadSettings();
     const base = "http://127.0.0.1:" + (settings.port || 8765);
     void refreshProjectStatus();
@@ -742,7 +765,11 @@
         id: plan.key + "@" + startedAt, key: plan.key, title: plan.title, at: startedAt, mode, state,
         root: projectStatus.root, path: window.location.pathname, items, diff, message, error, payload,
         commit: run.commit || null,
-      }).catch((error) => console.warn("code-exec: could not save this run.", error));
+      }).catch((error) => {
+        if (!/Extension context invalidated/i.test(String(error))) {
+          console.warn("code-exec: could not save this run.", error);
+        }
+      });
     };
     let rawOutput = ""; // The complete text, for Copy and Send.
     let renderTimer = null;
@@ -760,6 +787,10 @@
     sendBtn.dataset.payload = "";
     sendBtn.dataset.fileAttachment = "false";
     sendBtn._filePayload = "";
+    if (retryBtn) {
+      retryBtn.hidden = true;
+      retryBtn._fixedPlan = "";
+    }
     statusEl.textContent = "Running…";
     statusEl.className = "ce-bridge-status ce-bridge-status-stream";
     buttons.forEach((b) => (b.disabled = true));
@@ -778,10 +809,13 @@
     let fetchedContext = "";
 
     try {
+      const targetRoot = currentChatFolder() || projectStatus.root;
+      const body = { plan: planText, mode: mode };
+      if (targetRoot) body.root = targetRoot;
       const resp = await fetch(base + "/plan", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ plan: planText, mode: mode }),
+        body: JSON.stringify(body),
       });
       const init = await resp.json();
       if (!resp.ok) throw new Error(init.error || "HTTP " + resp.status);
@@ -908,6 +942,13 @@
             run.error = stripAnsi(payload.message);
             rawOutput += "\n[error] " + run.error + "\n";
             drawRun();
+            const fix = mode === "apply" ? findStaleRangeFix(planText, run.error) : null;
+            if (retryBtn && fix) {
+              retryBtn._fixedPlan = fix.fixedPlan;
+              retryBtn.textContent = "Retry at " + fix.newRange;
+              retryBtn.title = "Replace EDIT_RANGE " + fix.path + " " + fix.oldRange + " with " + fix.newRange + " and apply again";
+              retryBtn.hidden = false;
+            }
             const toSend = formatOutputForGemini(mode, false, rawOutput, "");
             sendBtn.dataset.payload = toSend;
             copyBtn.dataset.payload = toSend;
@@ -1024,6 +1065,12 @@
     sendBtn.type = "button";
     sendBtn.hidden = true;
 
+    const retryBtn = document.createElement("button");
+    retryBtn.className = "ce-bridge-btn ce-bridge-btn-apply";
+    retryBtn.textContent = "Retry";
+    retryBtn.type = "button";
+    retryBtn.hidden = true;
+
     const copyBtn = document.createElement("button");
     copyBtn.className = "ce-bridge-btn";
     copyBtn.textContent = "Copy for Gemini";
@@ -1099,7 +1146,7 @@
     };
 
     const execute = (planText, mode) => {
-      void runPlan(planText, mode, logEl, status, sendBtn, copyBtn, stopBtn, actionBtns, planInfo(), askEl, commitEl);
+      void runPlan(planText, mode, logEl, status, sendBtn, copyBtn, stopBtn, retryBtn, actionBtns, planInfo(), askEl, commitEl);
     };
 
     // Shows what was already done with this plan, for example after reloading the page.
@@ -1124,6 +1171,13 @@
       copyBtn.dataset.payload = record.payload;
       sendBtn.hidden = !record.payload;
       copyBtn.hidden = !record.payload;
+      const fix = record.state === "error" ? findStaleRangeFix(getPlan(), record.error) : null;
+      if (fix) {
+        retryBtn._fixedPlan = fix.fixedPlan;
+        retryBtn.textContent = "Retry at " + fix.newRange;
+        retryBtn.title = "Replace EDIT_RANGE " + fix.path + " " + fix.oldRange + " with " + fix.newRange + " and apply again";
+        retryBtn.hidden = false;
+      }
     };
 
     toggleCodeBtn.addEventListener("click", () => {
@@ -1155,6 +1209,9 @@
         [{ value: "yes", label: "Yes, undo", primary: true }, { value: "no", label: "No" }]);
       if (answer === "yes") execute("", "undo");
     });
+    retryBtn.addEventListener("click", () => {
+      if (retryBtn._fixedPlan) execute(retryBtn._fixedPlan, "apply");
+    });
     sendBtn.addEventListener("click", () => {
       void sendOutputToGemini(sendBtn.dataset.payload || "", sendBtn, status);
     });
@@ -1178,7 +1235,7 @@
     });
 
     actions.append(toggleCodeBtn, undoBtn, stopBtn, applyBtn);
-    footer.append(sendBtn, copyBtn);
+    footer.append(retryBtn, sendBtn, copyBtn);
     bar.append(label, status, project, actions);
     wrap.append(bar, previewEl, askEl, logEl, commitEl, footer);
     // Gemini may have redrawn the <pre> inside a block that already has our widget.
@@ -1246,32 +1303,90 @@
       }
     });
 
-    bar.append(createLogo(), folder, dot, contextBtn);
+    const switchLabel = "Copy restart cmd";
+    const switchBtn = document.createElement("button");
+    switchBtn.className = "ce-server-btn";
+    switchBtn.type = "button";
+    const switchText = document.createElement("span");
+    switchText.textContent = switchLabel;
+    switchBtn.append(switchText);
+    switchBtn.hidden = true;
+    switchBtn.addEventListener("click", async () => {
+      const cmd = switchBtn._ceCommand || "";
+      if (!cmd) return;
+      switchBtn.disabled = true;
+      try {
+        await copyToClipboard(cmd);
+        flashButton(switchBtn, switchText, switchLabel, "ready", "Command copied", cmd);
+      } catch (error) {
+        const message = error instanceof Error ? error.message : String(error);
+        flashButton(switchBtn, switchText, switchLabel, "error", "Copy failed", message);
+      } finally {
+        switchBtn.disabled = false;
+      }
+    });
+
+    bar.append(createLogo(), folder, dot, contextBtn, switchBtn);
     bar._ceFolder = folder;
+    bar._ceDot = dot;
+    bar._ceContextBtn = contextBtn;
+    bar._ceSwitchBtn = switchBtn;
     return bar;
   }
 
-  // An opened chat has an id in its address (/app/<id>, /gem/<gem>/<id>), even before it loads.
+  // Show the top bar only on a new-chat route (/, /app, /gem/<id>, with optional /u/<n>/ prefix).
   function isEmptyChat() {
-    return !/\/(app|gem\/[^/]+)\/[^/]+/.test(window.location.pathname) &&
+    return /^(\/u\/\d+)?\/(app|gem\/[^/]+)?\/?$/.test(window.location.pathname) &&
       !document.querySelector("user-query, model-response");
   }
 
-  // The bar shows at the start of a chat while the local server answers.
+  function restartServerCommand(root) {
+    const escaped = root.replace(/(["\\\$`])/g, "\\$1");
+    const port = settings.port && settings.port !== 8765 ? " --port " + settings.port : "";
+    return 'cd "' + escaped + '" && code-exec serve' + port;
+  }
+
+  // The bar shows at the start of a chat while the local server answers, or on any chat when
+  // the running server does not serve the chat's project.
   // Safe to call on every DOM mutation.
   function refreshServerBar() {
-    if (!settings.enabled || !projectStatus.root || !isEmptyChat()) {
+    const root = projectStatus.root;
+    const chatRoot = currentChatFolder();
+    const isServed = !chatRoot || projectStatus.roots.includes(chatRoot);
+    const other = Boolean(root && chatRoot && !isServed);
+    if (!settings.enabled || !root || (!isEmptyChat() && !other)) {
       if (serverBar) serverBar.remove();
       serverBar = null;
       return;
     }
     if (!serverBar) serverBar = createServerBar();
-    const root = projectStatus.root;
-    if (serverBar._ceFolder.title !== root) {
-      serverBar._ceFolder.textContent = folderName(root);
-      serverBar._ceFolder.title = root;
+    serverBar.dataset.state = other ? "other" : "ok";
+    const label = other
+      ? folderName(root) + " ≠ " + folderName(chatRoot)
+      : folderName(root);
+    const title = other
+      ? "Server is on " + root + ", but this chat uses " + chatRoot + "."
+      : root;
+    if (serverBar._ceFolder.textContent !== label || serverBar._ceFolder.title !== title) {
+      serverBar._ceFolder.textContent = label;
+      serverBar._ceFolder.title = title;
+    }
+    serverBar._ceDot.title = other ? "Different project than this chat" : "Server connected";
+    serverBar._ceContextBtn.hidden = !isEmptyChat();
+    serverBar._ceSwitchBtn.hidden = !other;
+    if (other) {
+      const cmd = restartServerCommand(chatRoot);
+      serverBar._ceSwitchBtn._ceCommand = cmd;
+      serverBar._ceSwitchBtn.title = "Copy: " + cmd;
+    } else {
+      serverBar._ceSwitchBtn._ceCommand = "";
     }
     if (!serverBar.isConnected) document.body.append(serverBar);
+    const chatArea = document.querySelector("input-area-v2") || document.querySelector("main");
+    const rect = chatArea ? chatArea.getBoundingClientRect() : null;
+    serverBar.style.left = rect && rect.width > 0
+      ? Math.round(rect.left + rect.width / 2) + "px"
+      : "";
   }
 
   const folderName = (root) => root.split(/[\\/]/).filter(Boolean).pop() || root;
@@ -1323,9 +1438,10 @@
       folderChip.append(createLogo(), textElement("span", "ce-folder-name", ""), textElement("span", "ce-folder-note", ""));
     }
     const serverRoot = projectStatus.root;
-    const other = serverRoot && serverRoot !== root;
+    const isServed = projectStatus.roots.includes(root);
+    const other = Boolean(serverRoot && !isServed);
     const state = other ? "other" : serverRoot || projectStatus.checking ? "ok" : "off";
-    const key = [root, serverRoot, state].join("\n");
+    const key = [root, serverRoot, projectStatus.roots.join("|"), state].join("\n");
     if (folderChip._ceKey !== key) {
       folderChip._ceKey = key;
       folderChip.dataset.state = state;
@@ -1335,7 +1451,15 @@
         ? "This chat has the context of " + root + ", but Apply would change " + serverRoot + "."
         : "This chat has the context of " + root + (state === "off" ? ". The server is not running." : "");
     }
-    if (menu ? menu.nextElementSibling !== folderChip : anchor.previousElementSibling !== folderChip) {
+    const giuBar = document.querySelector("#giu-prompt-chips-bar");
+    const inputField = menu ? menu.closest(".text-input-field") : null;
+    folderChip.classList.toggle("ce-folder-chip-inline", Boolean(giuBar));
+    folderChip.classList.toggle("ce-folder-chip-mobile", !giuBar && Boolean(inputField));
+    if (giuBar) {
+      if (giuBar.firstElementChild !== folderChip) giuBar.prepend(folderChip);
+    } else if (inputField) {
+      if (inputField.previousElementSibling !== folderChip) inputField.before(folderChip);
+    } else if (menu ? menu.nextElementSibling !== folderChip : anchor.previousElementSibling !== folderChip) {
       if (menu) menu.after(folderChip);
       else anchor.before(folderChip);
     }

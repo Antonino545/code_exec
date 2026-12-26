@@ -536,6 +536,20 @@ summary.ce-run-head:hover { background: var(--ce-hover); }
   white-space: nowrap;
 }
 
+.ce-folder-chip-inline {
+  display: inline-flex;
+  flex: none;
+  align-self: center;
+  margin: 0 4px 0 0;
+  padding-right: 4px;
+}
+
+.ce-folder-chip-mobile {
+  width: fit-content;
+  max-width: calc(100% - 24px);
+  margin: 0 0 6px 12px;
+}
+
 .ce-folder-chip .ce-logo { width: 16px; height: 16px; }
 .ce-folder-chip[data-state="off"] .ce-logo { filter: grayscale(1); opacity: 0.6; }
 
