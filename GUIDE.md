@@ -16,7 +16,7 @@
 
 1. **Export the clean, token-optimized context**:
    ```bash
-   # Single-file bundle (creates PROJECT_CONTEXT.md and auto-copies to clipboard!)
+   # Single-file bundle (creates .code_exec/PROJECT_CONTEXT.md and auto-copies to clipboard!)
    code-exec bundle
 
    # Or export as a clean folder with structural skeletons
@@ -27,7 +27,7 @@
    code-exec -p
    ```
 3. **Send to your AI model**:
-   Paste the instructions and attach `PROJECT_CONTEXT.md` (or paste with `Cmd+V`) into chat (works with Claude, ChatGPT, Gemini, DeepSeek, and local LLMs), then ask for changes or features.
+   Paste the instructions and attach `.code_exec/PROJECT_CONTEXT.md` (or paste with `Cmd+V`) into chat (works with Claude, ChatGPT, Gemini, DeepSeek, and local LLMs), then ask for changes or features.
 4. **Copy the AI's reply** and execute it:
    ```bash
    code-exec

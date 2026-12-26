@@ -12,7 +12,7 @@ from pathlib import Path
 ACTIONS = [
     ("apply", "Read clipboard or file and execute code plan"),
     ("watch", "Monitor clipboard in background for AI code plans"),
-    ("bundle", "Export compact single-file context bundle (PROJECT_CONTEXT.md)"),
+    ("bundle", "Export compact single-file context bundle (.code_exec/PROJECT_CONTEXT.md)"),
     ("pack", "Alias for bundle"),
     ("outline", "Alias for bundle"),
     ("digest", "Alias for bundle"),

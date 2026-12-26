@@ -49,7 +49,7 @@ class TokenSavingsTests(unittest.TestCase):
                 (root / rel).write_text(body)
 
             create_plan_bundle(root=root)
-            bundle = (root / "PROJECT_CONTEXT.md").read_text()
+            bundle = (root / ".code_exec/PROJECT_CONTEXT.md").read_text()
             self.assertIn("- `tests/test_app.py`", bundle)
             self.assertNotIn("### File: `tests/test_app.py`", bundle)
             self.assertIn("# Skeleton: src/app.py", bundle)
@@ -57,7 +57,7 @@ class TokenSavingsTests(unittest.TestCase):
             self.assertNotIn("to inspect full implementation", bundle)
 
             create_plan_bundle(root=root, with_tests=True)
-            self.assertIn("### File: `tests/test_app.py`", (root / "PROJECT_CONTEXT.md").read_text())
+            self.assertIn("### File: `tests/test_app.py`", (root / ".code_exec/PROJECT_CONTEXT.md").read_text())
 
     def test_standalone_outline_hint_uses_relative_path(self):
         with tempfile.TemporaryDirectory() as tmp:

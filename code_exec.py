@@ -125,8 +125,8 @@ def _main_impl(argv=None) -> int:
                         help="Export a clean project folder (context) excluding temp/caches with file and token counts")
     parser.add_argument("--ignore-file", default=".code-exec-ignore",
                         help="Path or name of custom ignore configuration file (default: .code-exec-ignore)")
-    parser.add_argument("--target-dir", default="context",
-                        help="Target output directory for clean plan export (default: context)")
+    parser.add_argument("--target-dir", default=".code_exec/context",
+                        help="Target output directory for clean plan export (default: .code_exec/context)")
     parser.add_argument("--compact", action="store_true",
                         help="Export compact skeleton/summaries for context to minimize tokens")
     parser.add_argument("--diff", action="store_true",
@@ -160,7 +160,7 @@ def _main_impl(argv=None) -> int:
     parser.add_argument("-C", "--project-dir", dest="project_dir", default=None,
                         help="Run as if code-exec was started in <path> instead of the current working directory")
     parser.add_argument("-b", "--bundle", "--single-file", dest="bundle", action="store_true",
-                        help="Export a single consolidated markdown bundle (PROJECT_CONTEXT.md) and copy to clipboard")
+                        help="Export a single consolidated markdown bundle (.code_exec/PROJECT_CONTEXT.md) and copy to clipboard")
     parser.add_argument("-w", "--watch", dest="watch", action="store_true",
                         help="Watch clipboard in background and auto-prompt when AI code plans are detected")
     parser.add_argument("--install-completions", dest="install_completions", action="store_true",
@@ -177,6 +177,8 @@ def _main_impl(argv=None) -> int:
                         help="Fuzzy matching resolution policy: prompt (interactive), strict (fail if <90%%), auto (accept >=72%%)")
     parser.add_argument("--no-notify", dest="notify", action="store_false", default=True,
                         help="Disable desktop/system notifications in watch mode")
+    parser.add_argument("--port", type=int, default=8765,
+                        help="Port for 'code-exec serve' local bridge (default: 8765)")
     args = parser.parse_args(argv)
 
     if args.version:
@@ -222,6 +224,10 @@ def _main_impl(argv=None) -> int:
         return 0
     elif args.action == "undo":
         return _undo(args.yes)
+    elif args.action == "serve":
+        from code_exec_serve import serve
+        resolved_mode, _ = resolve_mode(args.mode, hasattr(sys.stdin, "isatty") and sys.stdin.isatty())
+        return serve(root=ROOT, port=args.port, mode=resolved_mode, timeout=args.timeout)
     elif args.action in {"commit-prompt", "docommit", "commit"}:
         args.commit_prompt = True
         args.action = None
@@ -408,21 +414,23 @@ def _main_impl(argv=None) -> int:
         )
 
     if args.export_plan or getattr(args, "bundle", False):
-        from code_exec_plan_export import create_plan_folder, create_plan_bundle
+        from code_exec_plan_export import BUNDLE_FILE, CONTEXT_DIR, ExportCancelled, create_plan_folder, create_plan_bundle
         try:
             copied_clip = False
             bundle_file_path = None
             if getattr(args, "bundle", False):
-                bundle_file = "PROJECT_CONTEXT.md"
+                bundle_file = BUNDLE_FILE
                 compact_mode = not getattr(args, "full", False)
-                res = create_plan_bundle(
-                    export_all=True,
-                    output_file=bundle_file,
-                    ignore_filename=args.ignore_file,
-                    root=Path.cwd().resolve(),
-                    compact=compact_mode,
-                    with_tests=args.with_tests,
-                )
+                with ui.scanning():
+                    res = create_plan_bundle(
+                        export_all=True,
+                        output_file=bundle_file,
+                        ignore_filename=args.ignore_file,
+                        root=Path.cwd().resolve(),
+                        compact=compact_mode,
+                        with_tests=args.with_tests,
+                        review=ui.review_large_export if sys.stdin.isatty() else None,
+                    )
                 try:
                     bundle_path = Path.cwd().resolve() / bundle_file
                     if bundle_path.is_file():
@@ -445,14 +453,15 @@ def _main_impl(argv=None) -> int:
                 except Exception:
                     pass
             else:
-                target_out = args.target_dir or "context"
-                res = create_plan_folder(
-                    export_all=True,
-                    output_dirname=target_out,
-                    ignore_filename=args.ignore_file,
-                    root=Path.cwd().resolve(),
-                    compact=args.compact,
-                )
+                target_out = args.target_dir or CONTEXT_DIR
+                with ui.scanning():
+                    res = create_plan_folder(
+                        export_all=True,
+                        output_dirname=target_out,
+                        ignore_filename=args.ignore_file,
+                        root=Path.cwd().resolve(),
+                        compact=args.compact,
+                    )
             ui.plan_export_success(
                 location=str(res["location"]),
                 included=int(res["included"]),
@@ -463,7 +472,13 @@ def _main_impl(argv=None) -> int:
                 compact=bool(res.get("compact", False)),
                 copied_to_clipboard=copied_clip,
                 file_path=bundle_file_path,
+                binary=int(res.get("binary", 0)),
+                ignored_list=str(res.get("ignored_list", "")),
+                ignore_added=list(res.get("ignore_added") or []),
             )
+            return 0
+        except ExportCancelled:
+            print("Export cancelled. Nothing was changed.")
             return 0
         except Exception as exc:
             return fail(f"Could not export context: {exc}")

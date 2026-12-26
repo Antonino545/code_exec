@@ -95,12 +95,14 @@ def key_reader():
         termios.tcsetattr(fd, termios.TCSADRAIN, saved)
 
 
-def select_value(values: list[str], default: str, render, read, write, shortcuts=None, cancel: str | None = None) -> str:
+def select_value(values: list[str], default: str, render, read, write, shortcuts=None,
+                 cancel: str | None = None, toggle=None) -> str:
     """
     Move through `values` with the arrows and return the chosen one.
 
     render(current_value) returns the lines to draw; they must not wrap.
     shortcuts maps a key to the value it picks immediately.
+    toggle(current_value) runs on space, for lists where several can be marked.
     """
     shortcuts = shortcuts or {}
     index = values.index(default) if default in values else 0
@@ -121,6 +123,8 @@ def select_value(values: list[str], default: str, render, read, write, shortcuts
             index = (index - 1) % len(values)
         elif key == DOWN:
             index = (index + 1) % len(values)
+        elif key == " " and toggle is not None:
+            toggle(values[index])
         elif key == ENTER:
             return values[index]
         elif key == ESC and cancel is not None:

@@ -82,8 +82,16 @@ def _find_plan_start(lines: list[str]) -> int | None:
             # A plan must start the reply; after leading prose it must also parse cleanly,
             # so a sentence like "RUN the tests now" can never be mistaken for a plan.
             # RUN/COMMIT take free text, so they are only trusted as the very first line.
-            free_text = s.split()[0].rstrip(":") in {"RUN", "COMMIT", "EXEC", "EXECUTE", "RUN_COMMAND"}
-            if (idx == first and not (free_text and len(lines) > idx + 1 and _is_prose(lines[idx]))) or (
+            # Block-content commands (CREATE, APPEND, PREPEND, PATCH) must always parse
+            # cleanly so SQL snippets like "CREATE TEMP TABLE ..." are never treated as plans.
+            cmd_tok = s.split()[0].rstrip(":")
+            free_text = cmd_tok in {"RUN", "COMMIT", "EXEC", "EXECUTE", "RUN_COMMAND"}
+            block_cmd = cmd_tok in {"CREATE", "APPEND", "PREPEND", "PATCH"}
+            if (
+                idx == first
+                and not (free_text and len(lines) > idx + 1 and _is_prose(lines[idx]))
+                and (not block_cmd or _parses_cleanly("\n".join(lines[idx:])))
+            ) or (
                 idx != first and not free_text and _parses_cleanly("\n".join(lines[idx:]))
             ):
                 return idx

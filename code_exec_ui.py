@@ -580,6 +580,10 @@ class TerminalUI(PromptMixin, MessageMixin, PanelMixin):
         """Context manager displaying a live indicator during expensive scans."""
         return _Status(self, f"Searching in {target}")
 
+    def scanning(self):
+        """Live indicator while an export reads the project."""
+        return _Status(self, "Scanning project files")
+
     def diff_lines(self, diff_text: str) -> list[str]:
         c = self.palette
         out: list[str] = []

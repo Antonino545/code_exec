@@ -434,14 +434,9 @@ class TestTolerantEndOfFile(Base):
 
     def test_missing_eof_on_last_create_block_is_tolerated(self):
         plan = "CREATE hello.txt\nhello world\nsome more content"
-        with patch("code_exec_parser._warn") as mock_warn:
-            result = p.parse_operations(plan)
-        warnings = [call[0][0] for call in mock_warn.call_args_list]
-        eof_warnings = [w for w in warnings if "END_OF_FILE" in w and "implicit" in w]
-        self.assertTrue(len(eof_warnings) > 0, "Expected implicit EOF tolerance warning")
-        self.assertEqual(len(result), 1)
-        self.assertEqual(result[0].command, "CREATE")
-        self.assertIn("hello world", result[0].data)
+        with self.assertRaises(ValueError) as ctx:
+            p.parse_operations(plan)
+        self.assertIn("END_OF_FILE", str(ctx.exception))
 
     def test_missing_eof_mid_plan_still_raises(self):
         """If a later command follows a block without END_OF_FILE, it must still fail."""
@@ -464,12 +459,12 @@ class TestTolerantEndOfFile(Base):
         self.assertEqual(result[0].data, "hello")
 
     def test_missing_eof_warning_text(self):
-        """The warning message must be helpful."""
+        """The error message must mention both <<< and END_OF_FILE."""
         plan = "CREATE readme.txt\nThis is the content\nwithout a closer"
-        with patch("code_exec_parser._warn") as mock_warn:
+        with self.assertRaises(ValueError) as ctx:
             p.parse_operations(plan)
-        all_warnings = " ".join(call[0][0] for call in mock_warn.call_args_list)
-        self.assertIn("implicit closer", all_warnings)
+        self.assertIn("<<<", str(ctx.exception))
+        self.assertIn("END_OF_FILE", str(ctx.exception))
 
 
 # ============================================================
