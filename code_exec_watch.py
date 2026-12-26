@@ -185,11 +185,9 @@ def watch_clipboard(
             ui.note("Continuing to watch clipboard...", "info")
             continue
 
-        needs = None
-        if getattr(args, "mode_resolved", "ask") == "auto":
-            sandbox_ok = sandbox_available(root)
-            remembered = allowed_commands(root)
-            needs = assess(operations, root, "auto", remembered, sandbox_ok)
+        sandbox_ok = sandbox_available(root)
+        remembered = allowed_commands(root)
+        needs = assess(operations, root, remembered, sandbox_ok)
         ui.show_plan(operations, reason, deferred, assessment=needs)
         try:
             try:
@@ -207,106 +205,49 @@ def watch_clipboard(
         if getattr(args, "diff", False):
             ui.show_diff(diff_text)
 
-        mode = getattr(args, "mode_resolved", "ask")
-        if mode == "plan":
-            ui.note("plan mode: preview only. Resuming watch...", "info")
-            continue
-
-        auto_args: dict = {}
         approved: frozenset = frozenset()
         unattended = getattr(args, "yes", False)
-        if mode == "auto":
-            if getattr(args, "verify", None) and not sandbox_ok:
-                needs.asks.append(("--verify", "runs project code and no sandbox is available"))
-            if needs.asks and not unattended:
-                try:
-                    answer = ui.approve(
-                        needs.asks, needs.rememberable, diff_text=diff_text,
-                        on_view_tree=lambda: ui.show_tree(operations),
-                    )
-                except (KeyboardInterrupt, EOFError):
-                    ui.note("Exited watch mode.", "info")
-                    return 0
-                if answer == "no":
-                    ui.note("Skipped plan. Resuming watch...", "info")
-                    continue
-                approved = frozenset(needs.commands)
-                if answer == "always":
-                    remember_commands(root, needs.rememberable)
-            auto_args = {"mode": mode, "approved": approved, "remembered": remembered}
-
-        # Apply straight away with --yes, or in auto mode once anything risky is approved
-        if unattended or mode == "auto":
+        if getattr(args, "verify", None) and not sandbox_ok:
+            needs.asks.append(("--verify", "runs project code and no sandbox is available"))
+        if needs.asks and not unattended:
             try:
-                ret = apply_plan_fn(
-                    operations,
-                    args.timeout,
-                    no_commit=args.no_commit,
-                    ask_commit=not unattended,
-                    dry_run=args.dry_run,
-                    match_cache=match_cache,
-                    verify_cmd=getattr(args, "verify", None),
-                    **auto_args,
+                answer = ui.approve(
+                    needs.asks, needs.rememberable, diff_text=diff_text,
+                    on_view_tree=lambda: ui.show_tree(operations),
                 )
-            except Exception as exc:
-                ret = 1
-                ui.warn(f"Error applying plan: {exc}")
-
-            if ret in (0, None):
-                if getattr(args, "notify", True) and hasattr(ui, "watch_plan_ok"):
-                    ui.watch_plan_ok(len(operations), unique_files, auto=True)
-                else:
-                    ui.note("Plan applied automatically. Resuming watch...", "ok")
-            else:
-                if getattr(args, "notify", True) and hasattr(ui, "watch_plan_error"):
-                    ui.watch_plan_error("Plan application or verification failed. Diagnostic copied to clipboard.")
-            continue
-
-        # Interactive confirmation loop
-        while True:
-            try:
-                choice = ui.prompt_choice(
-                    "Action for detected plan? [y] Apply  [n] Skip  [d] Diff  [t] Tree  [q] Quit watch",
-                    default="y",
-                ).lower().strip()
             except (KeyboardInterrupt, EOFError):
                 ui.note("Exited watch mode.", "info")
                 return 0
-
-            if choice in {"y", "yes"}:
-                try:
-                    ret = apply_plan_fn(
-                        operations,
-                        args.timeout,
-                        no_commit=args.no_commit,
-                        dry_run=args.dry_run,
-                        match_cache=match_cache,
-                        verify_cmd=getattr(args, "verify", None),
-                    )
-                except Exception as exc:
-                    ret = 1
-                    ui.warn(f"Error applying plan: {exc}")
-
-                if ret in (0, None):
-                    if getattr(args, "notify", True) and hasattr(ui, "watch_plan_ok"):
-                        ui.watch_plan_ok(len(operations), unique_files, auto=False)
-                    else:
-                        ui.note("Resuming watch... Copy another AI reply to apply.", "info")
-                else:
-                    if getattr(args, "notify", True) and hasattr(ui, "watch_plan_error"):
-                        ui.watch_plan_error("Plan application or verification failed. See clipboard diagnostic for the recovery outcome.")
-                break
-            elif choice in {"n", "no", "skip"}:
+            if answer == "no":
                 ui.note("Skipped plan. Resuming watch...", "info")
-                break
-            elif choice in {"d", "diff"}:
-                ui.show_diff(diff_text)
-            elif choice in {"t", "tree"}:
-                ui.show_tree(operations)
-            elif choice in {"q", "quit", "exit"}:
-                ui.note("Exited watch mode.", "info")
-                return 0
+                continue
+            approved = frozenset(needs.commands)
+            if answer == "always":
+                remember_commands(root, needs.rememberable)
+
+        try:
+            ret = apply_plan_fn(
+                operations,
+                args.timeout,
+                no_commit=args.no_commit,
+                ask_commit=not unattended,
+                dry_run=args.dry_run,
+                match_cache=match_cache,
+                verify_cmd=getattr(args, "verify", None),
+                approved=approved,
+                remembered=remembered,
+            )
+        except Exception as exc:
+            ret = 1
+            ui.warn(f"Error applying plan: {exc}")
+
+        if ret in (0, None):
+            if getattr(args, "notify", True) and hasattr(ui, "watch_plan_ok"):
+                ui.watch_plan_ok(len(operations), unique_files, auto=True)
             else:
-                ui.warn(f"Unknown choice '{choice}'. Enter 'y', 'n', 'd', 't', or 'q'.")
+                ui.note("Plan applied automatically. Resuming watch...", "ok")
+        else:
+            if getattr(args, "notify", True) and hasattr(ui, "watch_plan_error"):
+                ui.watch_plan_error("Plan application or verification failed. Diagnostic copied to clipboard.")
 
     return 0

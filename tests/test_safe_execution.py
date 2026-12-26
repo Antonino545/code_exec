@@ -148,7 +148,7 @@ class SafeExecutionTests(unittest.TestCase):
     def test_noninteractive_custom_run_fails_closed(self):
         with patch("sys.stdin.isatty", return_value=False), patch("builtins.input") as ask, patch("subprocess.run") as run:
             with self.assertRaisesRegex(CommandFailed, "interactive terminal approval required"):
-                filesystem.RealFS(5).run("npm test")
+                filesystem.RealFS(5).run("npm run deploy")
             ask.assert_not_called()
             run.assert_not_called()
 

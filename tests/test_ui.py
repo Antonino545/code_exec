@@ -82,7 +82,6 @@ class LayoutTests(unittest.TestCase):
 
     def test_ascii_and_no_colour(self):
         ui = make_ui(80, unicode=False)
-        ui.mode = "auto"
         _, out = capture(ui.show_plan, PLAN[:2])
         self.assertNotIn("\033", out)
         for glyph in "╭╮╰╯│─▲✓◆":

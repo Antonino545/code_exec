@@ -31,12 +31,8 @@ from code_exec_ui import ui
 from code_exec_policy import assess
 from code_exec_sandbox import sandbox_available
 from code_exec_settings import (
-    MODES,
     allowed_commands,
     remember_commands,
-    resolve_mode,
-    save_mode,
-    take_default_notice,
 )
 
 from code_exec_types import DEFAULT_RUN_TIMEOUT, OpError, Operation, ROOT, clean_path
@@ -140,8 +136,8 @@ def _main_impl(argv=None) -> int:
     parser.add_argument("--file", help="Read instructions from a file ('-' for stdin)")
     parser.add_argument("--dry-run", action="store_true",
                         help="Validate and show operations without applying")
-    parser.add_argument("--mode", choices=MODES, default=None,
-                        help="When to ask: auto (default), ask, or plan (preview only)")
+    # The old name of the only behaviour left. "ask" and "plan" stop with an error, not a surprise.
+    parser.add_argument("--mode", choices=["auto"], help=argparse.SUPPRESS)
     parser.add_argument("--yes", action="store_true",
                         help="Apply without confirmation")
     parser.add_argument("--no-run", action="store_true",
@@ -226,8 +222,7 @@ def _main_impl(argv=None) -> int:
         return _undo(args.yes)
     elif args.action == "serve":
         from code_exec_serve import serve
-        resolved_mode, _ = resolve_mode(args.mode, hasattr(sys.stdin, "isatty") and sys.stdin.isatty())
-        return serve(root=ROOT, port=args.port, mode=resolved_mode, timeout=args.timeout)
+        return serve(root=ROOT, port=args.port, timeout=args.timeout)
     elif args.action in {"commit-prompt", "docommit", "commit"}:
         args.commit_prompt = True
         args.action = None
@@ -264,14 +259,6 @@ def _main_impl(argv=None) -> int:
             return 0
         except Exception as exc:
             return fail(f"Fetch failed: {exc}")
-    elif args.action == "mode":
-        interactive = sys.stdin.isatty()
-        if args.subarg:
-            if not save_mode(args.subarg):
-                return fail(f"Could not save mode '{args.subarg}'. Choose: {', '.join(MODES)}")
-        ui.mode, source = resolve_mode(args.mode, interactive)
-        print(f"\n  {ui.mode_badge()}  ({source})\n")
-        return 0
     elif args.action == "themes":
         ui.show_themes()
         return 0
@@ -328,9 +315,6 @@ def _main_impl(argv=None) -> int:
         getattr(args, "watch", False),
         getattr(args, "install_completions", False),
     ])
-    mode, mode_source = resolve_mode(args.mode, is_interactive)
-    ui.mode = mode
-    args.mode_resolved = mode
     if args.action is None and not has_flags and is_interactive:
         choice = ui.interactive_menu(ROOT)
         if choice in {"q", "quit", "exit", ""}:
@@ -361,16 +345,6 @@ def _main_impl(argv=None) -> int:
         elif choice in {"b", "bundle", "pack", "outline", "digest"}:
             args.export_plan = True
             args.bundle = True
-        elif choice == "m":
-            chosen = MODES[(MODES.index(mode) + 1) % len(MODES)]
-            if not save_mode(chosen):
-                return fail("Could not save the mode setting.")
-            ui.mode = chosen
-            print(f"\n  Saved. {ui.mode_badge()}")
-            if mode_source in {"flag", "env"}:
-                print("  --mode / CODE_EXEC_MODE still overrides it.")
-            print()
-            return 0
         elif choice in {"t", "theme", "themes"}:
             themes = list(ui.palette.themes.keys())
             curr = ui.palette.current_theme
@@ -395,15 +369,8 @@ def _main_impl(argv=None) -> int:
             return 0
         return fail(f"Could not install completions: {msg}")
 
-    if mode == "plan":
-        args.dry_run = True
-    def announce_default() -> None:
-        if mode == "auto" and mode_source == "default" and take_default_notice():
-            ui.default_mode_notice()
-
     if getattr(args, "watch", False):
         from code_exec_watch import watch_clipboard
-        announce_default()
         return watch_clipboard(
             args,
             ROOT,
@@ -536,9 +503,6 @@ def _main_impl(argv=None) -> int:
         return fail("Reading the plan from stdin requires --yes, --dry-run, or --check "
                     "(stdin can't be used for the confirmation prompt).")
 
-    if not args.check:
-        announce_default()
-
     try:
         text = read_input(args)
     except (OSError, UnicodeDecodeError, RuntimeError) as exc:
@@ -594,9 +558,9 @@ def _main_impl(argv=None) -> int:
         return fail(f"Validation failed: {exc}\n\nNo files were modified.")
 
     ui.header(ROOT)
-    sandbox_ok = mode != "auto" or sandbox_available(ROOT)
+    sandbox_ok = sandbox_available(ROOT)
     remembered = allowed_commands(ROOT)
-    needs = assess(operations, ROOT, mode, remembered, sandbox_ok)
+    needs = assess(operations, ROOT, remembered, sandbox_ok)
     ui.show_plan(operations, reason, deferred, assessment=needs)
 
     if args.tree or should_show_folder_tree(operations):
@@ -616,9 +580,8 @@ def _main_impl(argv=None) -> int:
     if args.verify and not sandbox_ok:
         needs.asks.append(("--verify", "runs project code and no sandbox is available"))
     approved: frozenset = frozenset()
-    if not args.yes and not is_pure_fetch and (mode != "auto" or needs.asks):
-        if mode == "auto" and not is_interactive:
-            return fail("This plan needs approval and there is no terminal to ask in. No files were modified.")
+    # Without a terminal, a script must say --yes before anything is applied.
+    if not args.yes and not is_pure_fetch and (needs.asks or not is_interactive):
         answer = ui.approve(
             needs.asks, needs.rememberable, diff_text=diff_text,
             on_view_tree=(lambda: ui.show_tree(operations)) if operations else None,
@@ -632,7 +595,7 @@ def _main_impl(argv=None) -> int:
 
     return apply_plan(operations, args.timeout, no_commit=args.no_commit, ask_commit=not args.yes,
                       match_cache=match_cache, verify_cmd=args.verify,
-                      mode=mode, approved=approved, remembered=remembered)
+                      approved=approved, remembered=remembered)
 
 
 def main(argv=None) -> int:

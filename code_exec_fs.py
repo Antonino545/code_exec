@@ -30,7 +30,7 @@ from code_exec_types import (
     ROOT,
     Unverifiable,
 )
-from code_exec_ui import ui
+from code_exec_ui import emit_event, ui
 
 
 BACKUP_ROOT = ROOT / ".code_exec" / "backups"
@@ -298,10 +298,9 @@ class VirtualFS(PlanFS):
 class RealFS(PlanFS):
     """Applies operations for real and records how to undo each one."""
 
-    def __init__(self, timeout: int, mode: str = "ask", approved: frozenset = frozenset(),
+    def __init__(self, timeout: int, approved: frozenset = frozenset(),
                  remembered: frozenset = frozenset()):
         self.timeout = timeout
-        self.mode = mode
         self.approved = approved      # answered yes on the approval screen
         self.remembered = remembered  # "don't ask again" from earlier runs
         self.auto_ran: list[str] = []
@@ -436,10 +435,10 @@ class RealFS(PlanFS):
                 # Saved approvals skip the question, but stay confined when possible.
                 strict = sandbox_available(ROOT) and classify_command(command)[0] != "risky"
                 needs_prompt = needs_prompt and not strict
-            elif self.mode == "auto" and sandbox_available(ROOT):
+            elif sandbox_available(ROOT):
                 strict = classify_command(command)[0] == ALLOW
                 needs_prompt = not strict
-            elif self.mode == "auto":
+            else:
                 needs_prompt = True
 
         if needs_prompt and command not in self.approved and not remembered:
@@ -456,7 +455,7 @@ class RealFS(PlanFS):
 
         if strict:
             actual_cmd, run_env = build_strict_command(command, ROOT)
-            shown_cmd = f"{command} (sandboxed; --mode ask runs it with your approval)"
+            shown_cmd = f"{command} (sandboxed: no network, no writes outside the project)"
             self.auto_ran.append(command)
         else:
             actual_cmd, extra_env = build_sandboxed_command(command, custom)
@@ -484,6 +483,7 @@ class RealFS(PlanFS):
                 text=True,
                 bufsize=1,
             )
+            emit_event("command", command=command)
             if limit:
                 def _kill_on_timeout():
                     timed_out.set()
@@ -519,6 +519,7 @@ class RealFS(PlanFS):
             raise CommandFailed(f"Cannot execute command: {shown_cmd}: {exc}") from None
 
         if timed_out.is_set():
+            emit_event("command_end", exit_code=None)
             raise CommandFailed(
                 f"Command timed out after {self.timeout}s: {shown_cmd}"
             ) from None
@@ -527,6 +528,7 @@ class RealFS(PlanFS):
         if stdout_text and not stdout_text.endswith("\n"):
             sys.stdout.write("\n")
             sys.stdout.flush()
+        emit_event("command_end", exit_code=returncode)
         if stdout_text.strip():
             self.ran_outputs.append(stdout_text.strip())
 

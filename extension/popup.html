@@ -1,33 +1,61 @@
 <!doctype html>
-<html lang="it">
+<html lang="en">
 <head>
   <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>code-exec Bridge</title>
-  <style>
-    body { width: 290px; margin: 0; padding: 12px; font-family: system-ui, sans-serif; font-size: 13px; background: #0f172a; color: #e2e8f0; }
-    label { display: block; margin-top: 8px; font-size: 12px; color: #94a3b8; }
-    input[type="text"], input[type="number"] { width: 100%; box-sizing: border-box; margin-top: 4px; padding: 6px; border-radius: 6px; border: 1px solid #334155; background: #1e293b; color: #f8fafc; }
-    .row { display: flex; align-items: center; justify-content: space-between; margin-top: 10px; }
-    button { margin-top: 10px; width: 100%; padding: 7px; border-radius: 6px; border: none; background: #2563eb; color: white; font-weight: 600; cursor: pointer; }
-    #status { margin-top: 8px; font-size: 12px; }
-    .ok { color: #6ee7b7; }
-    .err { color: #fca5a5; }
-  </style>
+  <link rel="stylesheet" href="popup.css">
 </head>
 <body>
-  <strong>code-exec Bridge</strong>
-  <div class="row">
-    <label for="enabled" style="margin:0;">Abilita su Gemini</label>
-    <input type="checkbox" id="enabled" checked>
-  </div>
-  <div class="row">
-    <label for="autoSend" style="margin:0;">Invia output in automatico</label>
-    <input type="checkbox" id="autoSend">
-  </div>
-  <label for="port">Porta locale</label>
-  <input type="number" id="port" value="8765">
-  <button id="save">Salva e verifica</button>
-  <div id="status"></div>
+  <header class="ce-popup-header">
+    <img class="ce-popup-mark" src="icons/icon.svg" alt="">
+    <div>
+      <h1 class="ce-popup-title">code-exec Bridge</h1>
+      <p class="ce-popup-subtitle">Quick controls for Gemini</p>
+    </div>
+  </header>
+
+  <section class="ce-popup-card" aria-labelledby="ce-settings-title">
+    <h2 class="ce-popup-section-title" id="ce-settings-title">Preferences</h2>
+    <div class="ce-toggle-row">
+      <div class="ce-toggle-copy">
+        <label for="enabled">Toolbar on Gemini</label>
+        <span class="ce-help">Show actions next to code-exec plans.</span>
+      </div>
+      <input type="checkbox" id="enabled">
+    </div>
+    <div class="ce-toggle-row">
+      <div class="ce-toggle-copy">
+        <label for="autoSend">Auto-send</label>
+        <span class="ce-help">Send output only after a successful run.</span>
+      </div>
+      <input type="checkbox" id="autoSend">
+    </div>
+  </section>
+
+  <section class="ce-popup-card" aria-labelledby="ce-server-title">
+    <h2 class="ce-popup-section-title" id="ce-server-title">Local server</h2>
+    <div class="ce-field">
+      <label for="port">Port</label>
+      <input type="number" id="port" min="1" max="65535" step="1" inputmode="numeric" required>
+    </div>
+    <button class="ce-save" id="save" type="button">Save and check</button>
+    <div class="ce-status" id="status" role="status" aria-live="polite">
+      <span id="status-message"></span>
+      <span class="ce-status-root" id="server-root"></span>
+    </div>
+  </section>
+
+  <section class="ce-popup-card" aria-labelledby="ce-history-title">
+    <div class="ce-history-head">
+      <h2 class="ce-popup-section-title" id="ce-history-title">Recent runs</h2>
+      <button class="ce-history-clear" id="clear-history" type="button" hidden>Clear</button>
+    </div>
+    <ol class="ce-history" id="history"></ol>
+    <p class="ce-help" id="history-empty">Plans you apply will appear here. They are saved only in this browser.</p>
+  </section>
+
+  <script src="run-history.js"></script>
   <script src="popup.js"></script>
 </body>
 </html>

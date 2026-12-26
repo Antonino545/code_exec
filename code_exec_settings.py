@@ -1,5 +1,5 @@
 """
-code_exec_settings.py - The permission mode and saved command approvals.
+code_exec_settings.py - Saved command approvals.
 
 Kept in the user's config folder, never in the project, so a plan or a cloned
 repository cannot give itself permissions.
@@ -9,10 +9,6 @@ from __future__ import annotations
 import json
 import os
 from pathlib import Path
-
-MODES = ("auto", "ask", "plan")
-DEFAULT_MODE = "auto"
-SAFE_MODE = "ask"  # used whenever a setting is unreadable or invalid
 
 
 def config_dir() -> Path:
@@ -56,31 +52,6 @@ def _update(change) -> bool:
     return True
 
 
-def resolve_mode(flag: str | None, interactive: bool) -> tuple[str, str]:
-    """
-    Return (mode, source). The first one set wins: --mode, CODE_EXEC_MODE, the
-    saved setting, then the default. Without a terminal the default is not
-    enough to apply anything on its own: it falls back to ask.
-    """
-    if flag:
-        return flag, "flag"
-    env = os.environ.get("CODE_EXEC_MODE", "").strip().lower()
-    if env:
-        return (env if env in MODES else SAFE_MODE), "env"
-    data = _load()
-    if data is None:
-        return SAFE_MODE, "unreadable"
-    if "mode" in data:
-        return (data["mode"] if data["mode"] in MODES else SAFE_MODE), "saved"
-    return (DEFAULT_MODE if interactive else SAFE_MODE), "default"
-
-
-def save_mode(mode: str) -> bool:
-    if mode not in MODES:
-        return False
-    return _update(lambda data: data.update(mode=mode))
-
-
 def allowed_commands(root: Path) -> frozenset[str]:
     data = _load() or {}
     try:
@@ -99,11 +70,3 @@ def remember_commands(root: Path, commands: list[str]) -> bool:
         project["allow"] = sorted(set(project.get("allow", [])) | set(commands))
 
     return _update(change)
-
-
-def take_default_notice() -> bool:
-    """True once: the first time the default mode is used."""
-    data = _load()
-    if data is None or data.get("auto_notice_shown"):
-        return False
-    return _update(lambda d: d.update(auto_notice_shown=True))

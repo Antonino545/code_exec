@@ -17,6 +17,7 @@ GITHUB_RAW_BASE = f"https://raw.githubusercontent.com/{GITHUB_REPO}/main"
 
 CORE_MODULES = [
     "code_exec.py",
+    "code_exec_serve.py",
     "code_exec_ui.py",
     "code_exec_ui_base.py",
     "code_exec_ui_notify.py",

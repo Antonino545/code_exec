@@ -40,12 +40,11 @@ class PromptMixin:
         ("5", "Watch clipboard", "apply plans as you copy"),
     )
     MENU_FOOTER = (
-        ("+", "More…", "mode, theme, update, docs"),
+        ("+", "More…", "theme, update, docs"),
         ("h", "Help", "all commands and options"),
         ("q", "Exit", ""),
     )
     MENU_MORE = (
-        ("m", "Mode", "change when you are asked"),
         ("t", "Theme", "next colour theme"),
         ("u", "Update", "install the latest version"),
         ("d", "Docs", "open the online guide"),
@@ -69,8 +68,6 @@ class PromptMixin:
 
     def _menu_row(self, key: str, label: str, desc: str, selected: bool, primary: bool = False) -> str:
         c = self.palette
-        if key == "m":
-            label = f"Mode: {self.mode}"
         pointer = c.paint("❯", c.CORAL, bold=True) if selected else " "
         name = c.paint(f"{label:<20}", c.CORAL if selected or primary else c.WHITE, bold=True)
         return f"{pointer} {c.paint(key, c.CORAL, bold=True)}  {name}{c.paint(desc, c.SLATE)}"
@@ -126,7 +123,7 @@ class PromptMixin:
             return keys.select_value(values, default, render, read, write, shortcuts, cancel, toggle)
 
     def _more_menu(self) -> str:
-        """Expandable secondary menu (mode, theme, update, docs)."""
+        """Expandable secondary menu (theme, update, docs)."""
         values = [key for key, _, _ in self.MENU_MORE]
         title = self._title("More", "brand")
         hints = self.glyphs("  " + self.key_hints([("↑↓", "move"), ("enter", "select"), ("esc", "back")]))
@@ -136,11 +133,11 @@ class PromptMixin:
             return self._panel_lines(title, rows) + [_fit(hints, self._width())]
 
         shortcuts = {key: key for key in values}
-        choice = self._select(values, "m", render, shortcuts, cancel="b")
+        choice = self._select(values, "t", render, shortcuts, cancel="b")
         if choice is None:
             rows = [self._menu_row(k, l, d, False) for k, l, d in self.MENU_MORE]
             self.render_panel(title=title, lines=rows)
-            choice = self.prompt_choice("Choose an option [m/t/u/d/b]", default="b").lower()
+            choice = self.prompt_choice("Choose an option [t/u/d/b]", default="b").lower()
         return choice
 
     def interactive_menu(self, root: Path) -> str:

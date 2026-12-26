@@ -26,6 +26,7 @@ code-exec = "code_exec:main"
 [tool.setuptools]
 py-modules = [
     "code_exec",
+    "code_exec_serve",
     "code_exec_fs",
     "code_exec_matcher",
     "code_exec_parser",
