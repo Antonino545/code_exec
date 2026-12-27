@@ -61,7 +61,7 @@ def build_sandboxed_command(command: str, needs_prompt: bool) -> tuple[str, dict
 
 
 _SECRET_DIRS = (".ssh", ".aws", ".gnupg", ".azure", ".kube", ".docker", ".config/gh", ".config/gcloud", "Library/Keychains")
-_SECRET_FILES = (".netrc", ".npmrc", ".pypirc", ".git-credentials")
+_SECRET_FILES = (".netrc", ".npmrc", ".pypirc", ".git-credentials", ".config/code_exec/bridge_token")
 _SECRET_ENV = re.compile(r"KEY|TOKEN|SECRET|PASSWORD|PASSWD|CREDENTIAL|COOKIE|AUTH_SOCK", re.IGNORECASE)
 _sandbox_probe: dict[str, bool] = {}
 

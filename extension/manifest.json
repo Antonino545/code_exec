@@ -30,8 +30,8 @@
   "content_scripts": [
     {
       "matches": ["https://gemini.google.com/*"],
-      "js": ["gemini.js", "plan-preview.js", "test-report.js", "run-history.js", "content.js"],
-      "css": ["content.css"],
+      "js": ["gemini.js", "plan-preview.js", "test-report.js", "run-history.js", "ui-common.js", "buddy.js", "plan-view.js", "run-view.js", "content.js"],
+      "css": ["buddy.css", "content.css"],
       "run_at": "document_idle"
     }
   ]

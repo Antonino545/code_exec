@@ -23,10 +23,11 @@ class ServeEventTests(unittest.TestCase):
         emit_event("failure", message="Command failed (exit 1)", state="retained")
         sys.stdout = self.stdout
 
-        self.assertEqual(terminal.getvalue(), "hello\n")
+        self.assertEqual(terminal.getvalue(), "")
         received = []
         while not events.empty():
             received.append(events.get())
+        self.assertIn(("log", {"text": "hello"}), received)
         self.assertIn(("command_end", {"exit_code": 1}), received)
         self.assertEqual(forwarder.failure, "Command failed (exit 1)")
 

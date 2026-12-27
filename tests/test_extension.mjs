@@ -300,7 +300,7 @@ test("project context never replaces an attachment already in the composer", () 
   assert.equal(sendButton.clickCount, 0);
 });
 
-function createBackgroundWorker({ port = 8765, fetchImpl }) {
+function createBackgroundWorker({ port = 8765, token = "test-token", fetchImpl }) {
   let messageListener;
   const chromeApi = {
     runtime: {
@@ -314,7 +314,7 @@ function createBackgroundWorker({ port = 8765, fetchImpl }) {
     storage: {
       local: {
         get(defaults, callback) {
-          callback({ ...defaults, port });
+          callback({ ...defaults, port, token });
         },
       },
     },
@@ -347,6 +347,7 @@ test("background fetches project context only for its Gemini content script", as
     fetchImpl: async (url, options) => {
       requests.push(url);
       assert.equal(options.headers["X-Code-Exec-Client"], "extension");
+      assert.equal(options.headers.Authorization, "Bearer test-token");
       return { ok: true, text: async () => "# Project context" };
     },
   });

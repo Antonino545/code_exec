@@ -1,5 +1,5 @@
 """
-src/code_exec/core/settings.py - Saved command approvals.
+src/code_exec/core/settings.py - Saved command approvals and the bridge token.
 
 Kept in the user's config folder, never in the project, so a plan or a cloned
 repository cannot give itself permissions.
@@ -8,12 +8,30 @@ from __future__ import annotations
 
 import json
 import os
+import secrets
 from pathlib import Path
 
 
 def config_dir() -> Path:
     override = os.environ.get("CODE_EXEC_CONFIG_DIR")
     return Path(override) if override else Path.home() / ".config" / "code_exec"
+
+
+def bridge_token() -> str:
+    """The secret the browser extension sends to `code-exec serve`. Created on first use."""
+    path = config_dir() / "bridge_token"
+    path.parent.mkdir(parents=True, exist_ok=True)
+    try:
+        saved = path.read_text(encoding="utf-8").strip()
+    except FileNotFoundError:
+        saved = ""
+    if saved:
+        return saved
+    token = secrets.token_urlsafe(32)
+    fd = os.open(path, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
+    with os.fdopen(fd, "w", encoding="utf-8") as handle:
+        handle.write(token + "\n")
+    return token
 
 
 def _settings_file() -> Path:

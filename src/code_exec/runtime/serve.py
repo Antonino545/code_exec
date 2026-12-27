@@ -3,6 +3,7 @@ src/code_exec/runtime/serve.py - Local authenticated HTTP + SSE bridge for the b
 """
 from __future__ import annotations
 
+import hmac
 import json
 import queue
 import subprocess
@@ -17,6 +18,7 @@ from urllib.error import URLError
 from urllib.parse import parse_qs, urlsplit
 from urllib.request import Request, urlopen
 
+from code_exec._version import __version__
 from code_exec.core.host import use_project_root
 from code_exec.runtime.execution import apply_plan, generate_plan_diff, preflight
 from code_exec.io.fs import clear_thread_stop, is_thread_stopped, stop_thread_commands, undo_last_run
@@ -24,8 +26,10 @@ from code_exec.io.git import perform_git_commit, uncommitted_paths
 from code_exec.plan.parser import extract_plan, parse_operations
 from code_exec.runtime.policy import assess
 from code_exec.runtime.sandbox import sandbox_available
-from code_exec.core.settings import allowed_commands, remember_commands
+from code_exec.core.settings import allowed_commands, bridge_token, remember_commands
 from code_exec.core.types import OpError, ROOT
+from code_exec.ui.banner import print_banner
+from code_exec.ui.mascot import Mascot
 
 
 _ALLOWED_ORIGINS = ("https://gemini.google.com", "chrome-extension://")
@@ -96,6 +100,15 @@ def _is_allowed_origin(origin: str) -> bool:
     return origin == "https://gemini.google.com" or origin.startswith("chrome-extension://")
 
 
+def _is_local_host(host: str, port: int) -> bool:
+    """A DNS-rebinding page reaches this server under its own host name."""
+    return host.lower() in {f"127.0.0.1:{port}", f"localhost:{port}"}
+
+
+def _has_token(authorization: str, token: str) -> bool:
+    return hmac.compare_digest(authorization.encode("utf-8"), f"Bearer {token}".encode("utf-8"))
+
+
 def _is_extension_request(origin: str, client: str) -> bool:
     """Chrome omits Origin on extension GETs, so the extension also sends a custom header.
 
@@ -137,11 +150,12 @@ def _build_project_context(root: Path, lock: threading.Lock | None = None) -> st
     return _read_project_context(root)
 
 
-def _register_with_existing_server(port: int, roots: list[Path]) -> list[str] | None:
+def _register_with_existing_server(port: int, roots: list[Path], token: str) -> list[str] | None:
     """If a code-exec bridge is already listening on `port`, register `roots` with it."""
     base = f"http://127.0.0.1:{port}"
     try:
-        with urlopen(f"{base}/health", timeout=2) as resp:
+        health_request = Request(f"{base}/health", headers={"Authorization": f"Bearer {token}"})
+        with urlopen(health_request, timeout=2) as resp:
             if resp.status != 200:
                 return None
             health = json.loads(resp.read().decode("utf-8"))
@@ -157,6 +171,7 @@ def _register_with_existing_server(port: int, roots: list[Path]) -> list[str] | 
             f"{base}/roots",
             data=body,
             headers={
+                "Authorization": f"Bearer {token}",
                 "Content-Type": "application/json",
                 "X-Code-Exec-Client": "extension",
             },
@@ -355,6 +370,8 @@ def serve(
     job_threads: dict[str, int] = {}
     committable: OrderedDict[str, tuple[Path, list[str]]] = OrderedDict()  # job id -> (root, files it changed)
     jobs_lock = threading.Lock()
+    token = bridge_token()
+    mascot = Mascot(busy=lambda: bool(job_threads))
 
     def _lock_for(target: Path) -> threading.Lock:
         with jobs_lock:
@@ -397,11 +414,24 @@ def serve(
             self.end_headers()
             self.wfile.write(body)
 
-        def _authorized(self) -> bool:
+        def _local_and_allowed_origin(self) -> bool:
+            if not _is_local_host(self.headers.get("Host", ""), self.server.server_address[1]):
+                self._send_json(403, {"error": "Forbidden host"})
+                return False
             origin = self.headers.get("Origin", "")
-            if not origin or _is_allowed_origin(origin):
+            if origin and not _is_allowed_origin(origin):
+                self._send_json(403, {"error": "Forbidden origin"})
+                return False
+            return True
+
+        def _authorized(self) -> bool:
+            if not self._local_and_allowed_origin():
+                return False
+            if _has_token(self.headers.get("Authorization", ""), token):
                 return True
-            self._send_json(403, {"error": "Forbidden origin"})
+            self._send_json(401, {
+                "error": "Wrong or missing token. Copy it from the `code-exec serve` terminal into the extension popup.",
+            })
             return False
 
         def _from_extension(self) -> bool:
@@ -466,7 +496,7 @@ def serve(
                 self._send_json(409, {"error": "These changes can no longer be committed from here."})
                 return
             commit_root, paths = entry
-            with _lock_for(commit_root), use_project_root(commit_root):
+            with _lock_for(commit_root), use_project_root(commit_root), mascot.paused():
                 ok, output = perform_git_commit(message, paths)
                 if ok:
                     with jobs_lock:
@@ -477,6 +507,9 @@ def serve(
                 self._send_json(409, {"error": output})
 
         def do_OPTIONS(self) -> None:
+            # A preflight carries no token, only the Host and Origin checks apply.
+            if not self._local_and_allowed_origin():
+                return
             self.send_response(204)
             self._set_cors()
             self.end_headers()
@@ -489,7 +522,7 @@ def serve(
                     roots_list = [str(r) for r in registered_roots]
                 self._send_json(200, {
                     "ok": True,
-                    "version": "1.3.0",
+                    "version": __version__,
                     "root": str(active_root),
                     "roots": roots_list,
                 })
@@ -648,166 +681,23 @@ def serve(
             started_evt.wait(timeout=2)
             self._send_json(202, {"job_id": job_id})
 
-    def _print_banner(mode_label: str, roots_to_show: list[Path], active_count: int | None = None) -> None:
-        import re
-        import shutil
-        import time
-        import unicodedata
-
-        ansi_re = re.compile(r"\x1b\[[0-9;]*m")
-
-        def _vis_width(text: str) -> int:
-            plain = ansi_re.sub("", text)
-            return sum(2 if unicodedata.east_asian_width(ch) in ("W", "F") else 1 for ch in plain)
-
-        def _fit(text: str, limit: int) -> str:
-            if limit <= 0:
-                return ""
-            if _vis_width(text) <= limit:
-                return text
-            if limit == 1:
-                return "…"
-            out: list[str] = []
-            used = 0
-            for ch in text:
-                w = 2 if unicodedata.east_asian_width(ch) in ("W", "F") else 1
-                if used + w > limit - 1:
-                    break
-                out.append(ch)
-                used += w
-            return "".join(out) + "…"
-
-        use_color = sys.stdout.isatty()
-        green = "\033[38;2;74;222;128m" if use_color else ""
-        mint = "\033[38;2;134;239;172m" if use_color else ""
-        fg = "\033[38;2;226;232;240m" if use_color else ""
-        muted = "\033[38;2;148;163;184m" if use_color else ""
-        border = "\033[38;2;71;85;105m" if use_color else ""
-        bold = "\033[1m" if use_color else ""
-        reset = "\033[0m" if use_color else ""
-
-        cols = max(44, shutil.get_terminal_size(fallback=(96, 24)).columns)
-        inner_w = min(84, max(38, cols - 4))
-        content_w = max(24, inner_w - 4)
-
-        title_text = "code-exec"
-        endpoint_text = f"127.0.0.1:{port}"
-        status_label = _fit(mode_label, max(8, content_w - len(endpoint_text) - 5))
-
-        body_rows: list[tuple[str, str]] = [
-            (
-                f"{green}●{reset} {bold}{fg}{status_label}{reset}  {muted}{endpoint_text}{reset}",
-                f"● {status_label}  {endpoint_text}",
-            )
-        ]
-        for r in roots_to_show:
-            name = r.name or str(r)
-            path_str = str(r)
-            prefix = f"▸ {name}  "
-            avail = content_w - _vis_width(prefix) - 2
-            if avail >= 8:
-                short_path = _fit(path_str, avail)
-                styled = f"{green}▸{reset} {fg}{name}{reset}  {muted}({short_path}){reset}"
-                plain = f"▸ {name}  ({short_path})"
-            else:
-                plain = _fit(f"▸ {name}", content_w)
-                styled = f"{green}▸{reset} {fg}{_fit(name, max(1, content_w - 2))}{reset}"
-            body_rows.append((styled, plain))
-
-        if active_count is not None:
-            noun = "project" if active_count == 1 else "projects"
-            act_plain = _fit(f"{active_count} {noun} active", content_w)
-            body_rows.append((f"{mint}{act_plain}{reset}", act_plain))
-
-        def _top_border(title_slice: str, cursor: str = "") -> str:
-            label = f" {title_slice}{cursor} "
-            prefix = f"{border}╭─{reset}{bold}{green}{label}{reset}"
-            used = 2 + _vis_width(label)
-            fill = "─" * max(1, inner_w - used)
-            return f"{prefix}{border}{fill}╮{reset}"
-
-        def _box_line(styled: str, plain: str) -> str:
-            pad = " " * max(0, content_w - _vis_width(plain))
-            return f"{border}│{reset}  {styled}{pad}  {border}│{reset}"
-
-        def _bottom_border(progress: float = 1.0) -> str:
-            count = max(1, min(inner_w, int(round(inner_w * progress))))
-            seg = "─" * count
-            if count >= inner_w:
-                return f"{border}╰{seg}╯{reset}"
-            return f"{border}╰{seg}{reset}"
-
-        can_animate = use_color and hasattr(sys.stdout, "write")
-
-        def _redraw(lines: list[str], first: bool) -> None:
-            if not first:
-                sys.stdout.write(f"\033[{len(lines)}A\r")
-            for line in lines:
-                sys.stdout.write("\033[2K" + line + "\n")
-            sys.stdout.flush()
-
-        final_lines = [
-            _top_border(title_text),
-            *(_box_line(s, p) for s, p in body_rows),
-            _bottom_border(1.0),
-        ]
-
-        if not can_animate:
-            sys.stdout.write("\n" + "\n".join(final_lines) + "\n")
-            sys.stdout.flush()
-            return
-
-        sys.stdout.write("\n")
-        sys.stdout.flush()
-
-        for i in range(1, len(title_text) + 1):
-            _redraw([_top_border(title_text[:i], cursor="▏")], first=(i == 1))
-            time.sleep(0.035)
-
-        empty_row = _box_line("", "")
-        for step in (0.35, 0.7, 1.0):
-            _redraw(
-                [_top_border(title_text), *([empty_row] * len(body_rows)), _bottom_border(step)],
-                first=False,
-            )
-            time.sleep(0.04)
-
-        pulse_rows = [
-            (
-                f"{mint}◎{reset} {bold}{fg}{status_label}{reset}  {muted}{endpoint_text}{reset}",
-                f"◎ {status_label}  {endpoint_text}",
-            ),
-            *[("", "") for _ in body_rows[1:]],
-        ]
-        _redraw(
-            [_top_border(title_text), *(_box_line(s, p) for s, p in pulse_rows), _bottom_border(1.0)],
-            first=False,
-        )
-        time.sleep(0.09)
-
-        for count in range(1, len(body_rows) + 1):
-            visible = list(body_rows[:count]) + [("", "") for _ in range(len(body_rows) - count)]
-            _redraw(
-                [_top_border(title_text), *(_box_line(s, p) for s, p in visible), _bottom_border(1.0)],
-                first=False,
-            )
-            time.sleep(0.06)
-
-        _redraw(final_lines, first=False)
-        sys.stdout.write("\n")
-        sys.stdout.flush()
+    def _print_token() -> None:
+        print(f"  Extension token (paste it into the popup once): {token}\n", flush=True)
 
     try:
         server = ThreadingHTTPServer(("127.0.0.1", port), Handler)
     except OSError:
-        updated_roots = _register_with_existing_server(port, registered_roots)
+        updated_roots = _register_with_existing_server(port, registered_roots, token)
         if updated_roots is not None:
-            _print_banner("attached", registered_roots, active_count=len(updated_roots))
+            print_banner(port, "attached", registered_roots, active_count=len(updated_roots))
+            _print_token()
             return 0
         raise
-    _print_banner("ready", registered_roots)
+    print_banner(port, "ready", registered_roots)
+    _print_token()
     try:
-        server.serve_forever()
+        with mascot:
+            server.serve_forever()
     except KeyboardInterrupt:
         pass
     finally:

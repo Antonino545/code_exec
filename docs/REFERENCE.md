@@ -69,6 +69,8 @@ code-exec -c
 # to leave it out from then on. Everything it writes goes in .code_exec/:
 #   PROJECT_CONTEXT.md, ignore (what you left out), ignored_files.txt (what was skipped)
 # .gitignore and a .code-exec-ignore of your own apply as well
+# The root README and CLAUDE.md / AGENTS.md / GEMINI.md come first, whole (up to 20,000 characters each)
+# pyproject.toml is whole too; Python outlines show types, class fields and constants
 code-exec bundle
 
 # Test files are listed by path only; outline them too when working on tests

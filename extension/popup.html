@@ -31,6 +31,13 @@
       </div>
       <input type="checkbox" id="autoSend">
     </div>
+    <div class="ce-toggle-row">
+      <div class="ce-toggle-copy">
+        <label for="mascot">Mascot in the chat</label>
+        <span class="ce-help">Sits on the message box and types along with Gemini.</span>
+      </div>
+      <input type="checkbox" id="mascot">
+    </div>
   </section>
 
   <section class="ce-popup-card" aria-labelledby="ce-server-title">
@@ -39,6 +46,11 @@
       <label for="port">Port</label>
       <input type="number" id="port" min="1" max="65535" step="1" inputmode="numeric" required>
     </div>
+    <div class="ce-field">
+      <label for="token">Token</label>
+      <input type="password" id="token" autocomplete="off" spellcheck="false">
+    </div>
+    <p class="ce-help">Shown in the terminal by <code>code-exec serve</code>.</p>
     <button class="ce-save" id="save" type="button">Save and check</button>
     <div class="ce-status" id="status" role="status" aria-live="polite">
       <span id="status-message"></span>

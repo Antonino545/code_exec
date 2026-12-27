@@ -1,4 +1,7 @@
 (() => {
+  const { askBackground, createIcon, createIconButton, createLogo, textElement } = globalThis.CodeExecUi;
+  const { renderPreview } = globalThis.CodeExecPlanView;
+  const { askUser, createAskItem, formatWhen, renderCommit, renderRun } = globalThis.CodeExecRunView;
   const MOUNTED_ATTR = "data-ce-bridge-mounted";
   const OPEN_DELIM = "\x3c\x3c\x3c";
   const PLAN_RE = /^(CREATE|EDIT|EDIT_RANGE|REPLACE_SYMBOL|REPLACE_ALL|INSERT_BEFORE|INSERT_AFTER|APPEND|PREPEND|DELETE|MKDIR|MOVE|COPY|RENAME|PATCH|TOUCH|CHMOD|FETCH|RUN|COMMIT)\s+/m;
@@ -6,7 +9,7 @@
   const MAX_FETCH_CLIPBOARD_BYTES = 75 * 1024;
   const MAX_FETCH_CLIPBOARD_CHARS = 18000;
 
-  let settings = { enabled: true, autoSend: false, port: 8765 };
+  let settings = { enabled: true, autoSend: false, mascot: true, port: 8765 };
   let projectStatus = { root: "", roots: [], error: "", checking: true };
   let projectStatusRequestId = 0;
   let savedRuns = [];
@@ -33,7 +36,7 @@
         return;
       }
       try {
-        chrome.storage.local.get({ enabled: true, autoSend: false, port: 8765 }, (data) => {
+        chrome.storage.local.get({ enabled: true, autoSend: false, mascot: true, port: 8765, token: "" }, (data) => {
           settings = data;
           resolve(data);
         });
@@ -43,10 +46,15 @@
     });
   }
 
+  function authHeaders(extra = {}) {
+    return { ...extra, Authorization: "Bearer " + (settings.token || "") };
+  }
+
   // The connected folder is in the bar at the top; a plan only says when there is no server.
   function updateProjectIndicators() {
     refreshServerBar();
     refreshFolderChip();
+    refreshMascot();
     document.querySelectorAll(".ce-bridge-project").forEach((indicator) => {
       const offline = !projectStatus.root && !projectStatus.checking;
       indicator.hidden = !offline;
@@ -63,6 +71,7 @@
     try {
       const response = await fetch("http://127.0.0.1:" + (settings.port || 8765) + "/health", {
         signal: controller.signal,
+        headers: authHeaders(),
       });
       const data = await response.json();
       if (!response.ok) throw new Error(data.error || "HTTP " + response.status);
@@ -90,22 +99,6 @@
     }
   }
 
-  // The background script makes the requests that the server refuses to the page.
-  function askBackground(message) {
-    return new Promise((resolve, reject) => {
-      chrome.runtime.sendMessage(message, (response) => {
-        const runtimeError = chrome.runtime.lastError;
-        if (runtimeError) {
-          reject(new Error(runtimeError.message));
-        } else if (!response || !response.ok) {
-          reject(new Error((response && response.error) || "The extension did not answer."));
-        } else {
-          resolve(response);
-        }
-      });
-    });
-  }
-
   function isCodeExecBlock(pre) {
     const code = pre.querySelector("code");
     if (!code) return false;
@@ -117,215 +110,6 @@
     // A plan can be only a commit. "type: message" tells it from SQL's COMMIT.
     if (/^\s*COMMIT\s+\w+(\([^)\n]*\))?!?:\s*\S/.test(text)) return true;
     return PLAN_RE.test(text) && (text.includes("SEARCH") || text.includes(OPEN_DELIM) || /^(FETCH|RUN|DELETE|CREATE)\s+/m.test(text));
-  }
-
-  function badgeClass(cmd) {
-    if (cmd === "CREATE" || cmd === "MKDIR" || cmd === "TOUCH") return "ce-op-create";
-    if (cmd === "DELETE") return "ce-op-delete";
-    if (cmd === "RUN") return "ce-op-run";
-    if (cmd === "FETCH") return "ce-op-fetch";
-    if (cmd === "COMMIT") return "ce-op-commit";
-    return "ce-op-edit";
-  }
-
-  // Shows a RUN command like a terminal line. The colored parts add up to the exact command.
-  function renderCommand(target, command) {
-    target.textContent = "";
-    let expectProgram = true;
-    (command.match(/\d*[<>]&\d|&>|"[^"]*"?|'[^']*'?|\s+|&&|\|\|?|;|[^\s"'|;&]+|&/g) || []).forEach((token) => {
-      let kind = "";
-      if (/^(&&|\|\|?|;|&)$/.test(token)) {
-        kind = "operator";
-        expectProgram = true;
-      } else if (/^["']/.test(token)) {
-        kind = "string";
-        expectProgram = false;
-      } else if (token.trim()) {
-        if (expectProgram && !/^\w+=/.test(token)) {
-          kind = "program";
-          expectProgram = false;
-        } else if (token.startsWith("-")) {
-          kind = "flag";
-        }
-      }
-      const part = document.createElement("span");
-      if (kind) part.className = "ce-cmd-" + kind;
-      part.textContent = token;
-      target.append(part);
-    });
-  }
-
-  const MAX_DIFF_ROWS = 600;
-
-  function createDiffRow(row) {
-    const element = document.createElement("div");
-    element.className = "ce-diff-" + row.type;
-    if (!row.mark) {
-      element.textContent = row.text || " ";
-      return element;
-    }
-    const [from, to] = row.mark;
-    const changed = document.createElement("mark");
-    changed.textContent = row.text.slice(from, to);
-    element.append(row.text.slice(0, from), changed, row.text.slice(to));
-    return element;
-  }
-
-  // What the diff alone does not say about a step.
-  function describeChange(op, index) {
-    if (op.cmd === "REPLACE_SYMBOL") return "New version. It replaces the whole current declaration.";
-    if (op.cmd === "REPLACE_ALL") return "Applied to every match in the file.";
-    if (op.cmd === "APPEND") return "Added at the end of the file.";
-    if (op.cmd === "PREPEND") return "Added at the start of the file.";
-    return op.changes.length > 1 ? "Change " + (index + 1) + " of " + op.changes.length : "";
-  }
-
-  function renderOpDiff(panel, op) {
-    const key = JSON.stringify([op.cmd, op.changes]);
-    if (panel._ceKey === key) return;
-    panel._ceKey = key;
-    panel.textContent = "";
-    op.changes.forEach((change, index) => {
-      const description = describeChange(op, index);
-      if (description) panel.append(textElement("div", "ce-diff-title", description));
-      const box = document.createElement("div");
-      box.className = "ce-diff";
-      const rows = globalThis.CodeExecPlan.diffChange(op.cmd, change);
-      rows.slice(0, MAX_DIFF_ROWS).forEach((row) => box.append(createDiffRow(row)));
-      if (rows.length > MAX_DIFF_ROWS) {
-        box.append(textElement("div", "ce-diff-same", "… " + (rows.length - MAX_DIFF_ROWS) + " more lines. Use < > to see the full code."));
-      }
-      panel.append(box);
-    });
-  }
-
-  function setOpExpanded(row, expanded) {
-    const [, , , , toggle, panel] = row.children;
-    row.classList.toggle("is-open", expanded);
-    toggle.setAttribute("aria-expanded", String(expanded));
-    panel.hidden = !expanded;
-    if (expanded) renderOpDiff(panel, row._ceOp);
-  }
-
-  function renderPreview(previewEl, text) {
-    const parsed = globalThis.CodeExecPlan.parsePlanPreview(text);
-    if (!parsed.ops.length) {
-      if (!previewEl.querySelector(".ce-bridge-empty")) {
-        previewEl.textContent = "";
-        const empty = document.createElement("div");
-        empty.className = "ce-bridge-empty";
-        empty.textContent = "Waiting for operations...";
-        previewEl.appendChild(empty);
-      }
-      return parsed;
-    }
-
-    const empty = previewEl.querySelector(".ce-bridge-empty");
-    if (empty) empty.remove();
-    const rows = Array.from(previewEl.querySelectorAll(".ce-bridge-op"));
-
-    const groupedOps = [];
-    const ungroupable = new Set(["RUN", "FETCH", "COMMIT"]);
-    parsed.ops.forEach((op, rawIdx) => {
-      const prev = groupedOps[groupedOps.length - 1];
-      const canMerge = prev &&
-        !ungroupable.has(op.cmd) &&
-        !ungroupable.has(prev.cmd) &&
-        op.target &&
-        op.target === prev.target;
-      if (canMerge) {
-        prev.count += 1;
-        prev.added += op.added || 0;
-        prev.removed += op.removed || 0;
-        prev.changes = prev.changes.concat(op.changes || []);
-        if (prev.cmd !== op.cmd) prev.cmd = "EDIT";
-        return;
-      }
-      groupedOps.push({
-        ...op,
-        changes: Array.isArray(op.changes) ? op.changes.slice() : [],
-        added: op.added || 0,
-        removed: op.removed || 0,
-        count: 1,
-        startIdx: rawIdx + 1,
-      });
-    });
-
-    groupedOps.forEach((op, i) => {
-      let row = rows[i];
-      if (!row) {
-        row = document.createElement("div");
-        row.className = "ce-bridge-op";
-        const idx = document.createElement("span");
-        idx.className = "ce-bridge-idx";
-        const badge = document.createElement("span");
-        const target = document.createElement("span");
-        target.className = "ce-bridge-target";
-        const stats = document.createElement("span");
-        stats.className = "ce-bridge-stats";
-        const toggle = createIconButton("chevron", "Show what changes");
-        toggle.classList.add("ce-bridge-op-toggle");
-        const panel = document.createElement("div");
-        panel.className = "ce-bridge-op-diff";
-        row.append(idx, badge, target, stats, toggle, panel);
-        setOpExpanded(row, false);
-        // The whole line opens it; the button is there for the keyboard.
-        row.addEventListener("click", (event) => {
-          if (row.classList.contains("has-diff") && !panel.contains(event.target)) {
-            setOpExpanded(row, !row.classList.contains("is-open"));
-          }
-        });
-        previewEl.appendChild(row);
-        rows.push(row);
-      }
-
-      const [idx, badge, target, stats, toggle] = row.children;
-      const hasDiff = op.changes.length > 0;
-      row._ceOp = op;
-      row.classList.toggle("has-diff", hasDiff);
-      toggle.hidden = !hasDiff;
-      if (!hasDiff || row.classList.contains("is-open")) setOpExpanded(row, hasDiff);
-      idx.textContent = String(op.startIdx || (i + 1));
-      badge.className = "ce-bridge-badge " + badgeClass(op.cmd);
-      badge.textContent = op.cmd;
-      const isRun = op.cmd === "RUN";
-      const isCommit = op.cmd === "COMMIT";
-      row.classList.toggle("ce-bridge-op-run", isRun);
-      row.classList.toggle("ce-bridge-op-commit-row", isCommit);
-      if (isRun) {
-        if (target.textContent !== op.target || !target.children.length) renderCommand(target, op.target);
-        target.title = op.target;
-      } else if (isCommit) {
-        badge.textContent = "GIT COMMIT";
-        target.textContent = op.target || "(no message)";
-        target.title = "Nothing is committed on its own: after Apply you confirm it here.";
-      } else {
-        target.textContent = op.target;
-        target.title = op.target;
-      }
-      stats.textContent = "";
-      if (op.count > 1) {
-        const countEl = document.createElement("span");
-        countEl.className = "ce-stat-count";
-        countEl.textContent = "×" + op.count;
-        stats.appendChild(countEl);
-      }
-      if (op.added > 0) {
-        const addEl = document.createElement("span");
-        addEl.className = "ce-stat-add";
-        addEl.textContent = "+" + op.added;
-        stats.appendChild(addEl);
-      }
-      if (op.removed > 0) {
-        const delEl = document.createElement("span");
-        delEl.className = "ce-stat-del";
-        delEl.textContent = "−" + op.removed;
-        stats.appendChild(delEl);
-      }
-    });
-
-    rows.slice(groupedOps.length).forEach((row) => row.remove());
-    return parsed;
   }
 
   // Gemini's whole code block, "Code snippet" header included: our widget takes its place.
@@ -342,52 +126,6 @@
       if (hasTitle) return ancestor;
     }
     return pre;
-  }
-
-  // Drawn with createElementNS: Gemini's Trusted Types forbid markup strings.
-  const SVG_NS = "http://www.w3.org/2000/svg";
-  const ICONS = {
-    code: ["M5.5 4.5L2 8l3.5 3.5", "M10.5 4.5L14 8l-3.5 3.5"],
-    undo: ["M5.5 3L2.5 6l3 3", "M2.5 6h7a3.5 3.5 0 0 1 0 7H6"],
-    chevron: ["M4 6l4 4 4-4"],
-    attach: ["M8 3v10", "M3 8h10"],
-  };
-
-  function svgElement(tag, attributes) {
-    const element = document.createElementNS(SVG_NS, tag);
-    Object.entries(attributes).forEach(([name, value]) => element.setAttribute(name, value));
-    return element;
-  }
-
-  function createIcon(name) {
-    const svg = svgElement("svg", { viewBox: "0 0 16 16", "aria-hidden": "true", class: "ce-icon" });
-    ICONS[name].forEach((d) => svg.append(svgElement("path", { d })));
-    return svg;
-  }
-
-  // Same drawing as icons/icon.svg.
-  function createLogo() {
-    const svg = svgElement("svg", { viewBox: "0 0 16 16", "aria-hidden": "true", class: "ce-logo" });
-    svg.append(
-      svgElement("rect", { width: "16", height: "16", rx: "3.6", fill: "#1a6ff0" }),
-      svgElement("rect", { x: "2.5", y: "3.5", width: "11", height: "9", rx: "1.4", fill: "#fff" }),
-      svgElement("path", {
-        d: "M4.8 6.1L6.8 8l-2 1.9M8.3 10.1h2.9",
-        fill: "none", stroke: "#1a6ff0", "stroke-width": "1.2",
-        "stroke-linecap": "round", "stroke-linejoin": "round",
-      }),
-    );
-    return svg;
-  }
-
-  function createIconButton(icon, label) {
-    const button = document.createElement("button");
-    button.className = "ce-bridge-icon-btn";
-    button.type = "button";
-    button.title = label;
-    button.setAttribute("aria-label", label);
-    button.append(createIcon(icon));
-    return button;
   }
 
   function formatOutputForGemini(mode, isOk, rawOutput, fetchedContext) {
@@ -456,276 +194,6 @@
       field.remove();
     }
     if (!copied) throw new Error("The browser denied clipboard access.");
-  }
-
-  const MAX_OUTPUT_LINES = 400;
-  const COLLAPSE_AFTER_LINES = 12;
-
-  function textElement(tag, className, text) {
-    const element = document.createElement(tag);
-    element.className = className;
-    element.textContent = text;
-    return element;
-  }
-
-  function createDetails(className, summary, open) {
-    const details = document.createElement("details");
-    details.className = className;
-    details.open = open;
-    const summaryEl = document.createElement("summary");
-    summaryEl.append(...summary);
-    details.append(summaryEl);
-    return details;
-  }
-
-  function createOutput(output) {
-    const box = document.createElement("div");
-    box.className = "ce-run-output";
-    const lines = output.split("\n");
-    if (lines.length > MAX_OUTPUT_LINES) {
-      box.append(textElement("div", "ce-line-dim", "… " + (lines.length - MAX_OUTPUT_LINES) +
-        " earlier lines not shown."));
-    }
-    lines.slice(-MAX_OUTPUT_LINES).forEach((line) => {
-      const kind = globalThis.CodeExecTests.classifyLine(line);
-      box.append(textElement("div", kind ? "ce-line-" + kind : "", line || " "));
-    });
-    return box;
-  }
-
-  function createTestRow(test) {
-    const row = textElement("div", "ce-test ce-test-" + test.status, "");
-    row.title = (test.group ? test.group + " · " : "") + test.name;
-    row.append(textElement("span", "ce-run-mark", { pass: "✓", fail: "✗", skip: "–" }[test.status]),
-      textElement("span", "", test.name));
-    return row;
-  }
-
-  // Failures first, each with its reason; then the rest, grouped by class or file.
-  function createTestReport(tests, output) {
-    const report = document.createElement("div");
-    report.className = "ce-tests";
-    const failed = tests.filter((test) => test.status === "fail");
-    const others = tests.filter((test) => test.status !== "fail");
-
-    failed.forEach((test) => {
-      if (!test.detail) {
-        report.append(createTestRow(test));
-        return;
-      }
-      const details = createDetails("ce-test-failure", [createTestRow(test)], failed.length <= 5);
-      details.append(createOutput(test.detail));
-      report.append(details);
-    });
-
-    if (others.length) {
-      const list = document.createElement("div");
-      list.className = "ce-test-list";
-      let group = "";
-      others.forEach((test) => {
-        if (test.group !== group) {
-          group = test.group;
-          if (group) list.append(textElement("div", "ce-test-group", group));
-        }
-        list.append(createTestRow(test));
-      });
-      if (failed.length) {
-        const details = createDetails("ce-test-more", [others.length + (others.length === 1 ? " other test" : " other tests")], false);
-        details.append(list);
-        report.append(details);
-      } else {
-        report.append(list);
-      }
-    }
-
-    const full = createDetails("ce-test-more", ["Full output"], false);
-    full.append(createOutput(output));
-    report.append(full);
-    return report;
-  }
-
-  function createCommandResult(item, active) {
-    const { summarizeTests, listTests } = globalThis.CodeExecTests;
-    const output = item.output.replace(/^(\s*\n)+/, "").trimEnd();
-    const running = active && !item.ended;
-    const failed = item.ended ? item.exitCode !== 0 : !active;
-    const summary = running ? null : summarizeTests(output);
-    const command = textElement("span", "ce-run-command", "");
-    renderCommand(command, item.command);
-    const color = failed ? "ce-line-bad" : "ce-line-good";
-    const head = [
-      textElement("span", "ce-run-mark " + (running ? "ce-run-spinner" : color), running ? "" : failed ? "✗" : "✓"),
-      command,
-    ];
-    const chip = summary ? summary.text + (summary.time ? " · " + summary.time : "")
-      : !failed || running ? ""
-        : !item.ended ? "Interrupted" : item.exitCode === null ? "Timed out" : "Exit code " + item.exitCode;
-    if (chip) head.push(textElement("span", "ce-run-chip " + color, chip));
-    if (!output) {
-      const line = textElement("div", "ce-run-cmd ce-run-head", "");
-      line.append(...head);
-      return line;
-    }
-
-    const tests = summary ? listTests(output) : [];
-    // A passed test run says it all in its first line.
-    const open = running || failed || (!summary && output.split("\n").length <= COLLAPSE_AFTER_LINES);
-    const details = createDetails("ce-run-cmd", head, open);
-    details.firstElementChild.classList.add("ce-run-head");
-    details.append(tests.length ? createTestReport(tests, output) : createOutput(output));
-    return details;
-  }
-
-  // Draws a run: { items, diff, message, error, active }. Items are the steps and commands reported
-  // by the server: { type: "step", text } or { type: "command", command, output, ended, exitCode }.
-  function renderRun(logEl, run) {
-    const nodes = [];
-    if (run.diff.trim()) {
-      const diff = createDetails("ce-run-diff", ["View changes"], false);
-      const body = document.createElement("div");
-      body.className = "ce-diff";
-      run.diff.trimEnd().split("\n").forEach((line) => {
-        const type = /^(\+\+\+|---|@@)/.test(line) ? "head"
-          : line.startsWith("+") ? "add" : line.startsWith("-") ? "del" : "same";
-        body.append(createDiffRow({ type, text: type === "head" ? line : line.slice(1) }));
-      });
-      diff.append(body);
-      nodes.push(diff);
-    }
-    const groupedItems = [];
-    run.items.forEach((item) => {
-      if (item.type === "command") {
-        groupedItems.push(item);
-        return;
-      }
-      const match = /^Edited\s+(.+)$/.exec(item.text || "");
-      const target = match ? match[1].trim() : "";
-      const prev = groupedItems[groupedItems.length - 1];
-      if (target && prev && prev.type === "step" && prev.target === target) {
-        prev.count += 1;
-        return;
-      }
-      groupedItems.push({ ...item, target, count: 1 });
-    });
-
-    groupedItems.forEach((item) => {
-      if (item.type === "command") {
-        nodes.push(createCommandResult(item, run.active));
-      } else {
-        const label = item.count > 1 ? `${item.text} (×${item.count})` : item.text;
-        const step = textElement("div", "ce-run-step", "");
-        step.append(textElement("span", "ce-run-mark ce-line-good", "✓"), textElement("span", "", label));
-        nodes.push(step);
-      }
-    });
-    if (run.message.trim()) nodes.push(textElement("div", "ce-run-message", run.message.trim()));
-    const last = run.items[run.items.length - 1];
-    const shownByCommand = last && last.type === "command" && last.ended && last.exitCode !== 0;
-    if (run.error && !shownByCommand) {
-      // "Operation 1 (EDIT a.py) [plan line 1]: reason", then the details meant for the model.
-      const [reason, ...details] = run.error.split("\n");
-      nodes.push(textElement("div", "ce-run-message ce-line-bad", reason.replace(/^Operation \d+ \(.*?\) \[plan line \d+\]: /, "")));
-      if (details.join("").trim()) nodes.push(createOutput(details.join("\n").trim()));
-    }
-    logEl.replaceChildren(...nodes);
-    // Follow the live output, and leave a plain failure at its end: that is where the reason is.
-    logEl.querySelectorAll(".ce-run-cmd > .ce-run-output").forEach((box) => { box.scrollTop = box.scrollHeight; });
-  }
-
-  function formatWhen(at) {
-    const date = new Date(at);
-    const time = { hour: "2-digit", minute: "2-digit" };
-    return date.toDateString() === new Date().toDateString()
-      ? date.toLocaleTimeString([], time)
-      : date.toLocaleString([], { day: "numeric", month: "short", ...time });
-  }
-
-  // A question with its buttons, drawn in `box`. Resolves with the value of the button clicked.
-  function askUser(box, title, items, choices) {
-    return new Promise((resolve) => {
-      const buttons = document.createElement("div");
-      buttons.className = "ce-ask-buttons";
-      choices.forEach(({ value, label, primary, hint }) => {
-        const button = textElement("button", "ce-bridge-btn" + (primary ? " ce-bridge-btn-apply" : ""), label);
-        button.type = "button";
-        if (hint) button.title = hint;
-        button.addEventListener("click", (event) => {
-          // A script in the page can fake a click, but not a trusted one.
-          if (!event.isTrusted) return;
-          box.replaceChildren();
-          box.hidden = true;
-          resolve(value);
-        });
-        buttons.append(button);
-      });
-      box.replaceChildren(textElement("div", "ce-ask-title", title), ...items, buttons);
-      box.hidden = false;
-      box.scrollIntoView({ block: "nearest" });
-    });
-  }
-
-  function createAskItem({ what, why }) {
-    const item = textElement("div", "ce-ask-item", "");
-    const name = textElement("div", "ce-run-command", "");
-    if (what.startsWith("RUN ")) renderCommand(name, what.slice(4));
-    else name.textContent = what;
-    item.append(name, textElement("div", "ce-ask-why", why.charAt(0).toUpperCase() + why.slice(1)));
-    return item;
-  }
-
-  // Offers to commit the files the plan changed. `commit` is { jobId, message, paths, done }.
-  function renderCommit(box, commit, onDone) {
-    box.hidden = !commit;
-    box.replaceChildren();
-    if (!commit) return;
-    if (commit.done) {
-      box.append(textElement("div", "ce-line-good", "✓ Committed · " + commit.message));
-      return;
-    }
-    const badge = textElement("span", "ce-bridge-badge ce-op-commit", "GIT COMMIT");
-    if (!commit.paths.length) {
-      box.append(badge, textElement("span", "ce-commit-info", "Nothing to commit: everything is already committed."));
-      return;
-    }
-    const names = commit.paths.map((path) => path.split("/").pop());
-    const input = document.createElement("input");
-    input.className = "ce-commit-message";
-    input.type = "text";
-    input.value = commit.message || "Update " + names.slice(0, 3).join(", ") + (names.length > 3 ? " and more" : "");
-    input.setAttribute("aria-label", "Commit message");
-    const button = textElement("button", "ce-bridge-btn", "Commit " + names.length + (names.length === 1 ? " file" : " files"));
-    button.type = "button";
-    button.title = commit.paths.join("\n");
-    const note = textElement("div", "ce-line-bad ce-commit-note", "");
-    const submit = async (event) => {
-      if (!event.isTrusted || button.disabled) return;
-      button.disabled = true;
-      note.textContent = "";
-      try {
-        await askBackground({ type: "CODE_EXEC_COMMIT", jobId: commit.jobId, message: input.value });
-        Object.assign(commit, { done: true, message: input.value.trim() });
-        renderCommit(box, commit, onDone);
-        onDone();
-      } catch (error) {
-        note.textContent = error.message;
-        button.disabled = false;
-      }
-    };
-    button.addEventListener("click", submit);
-    // Gemini listens to keys on the page: typing here must stay here.
-    input.addEventListener("keydown", (event) => {
-      event.stopPropagation();
-      if (event.key === "Enter") void submit(event);
-    });
-    box.append(badge, input, button, note);
-    if (commit.whole_project) {
-      const files = textElement("details", "ce-commit-files", "");
-      files.append(
-        textElement("summary", "", "All uncommitted changes in this project, not only from this plan"),
-        textElement("pre", "", commit.paths.join("\n")),
-      );
-      box.append(files);
-    }
   }
 
   function findStaleRangeFix(planText, errorText) {
@@ -814,7 +282,7 @@
       if (targetRoot) body.root = targetRoot;
       const resp = await fetch(base + "/plan", {
         method: "POST",
-        headers: { "Content-Type": "application/json" },
+        headers: authHeaders({ "Content-Type": "application/json" }),
         body: JSON.stringify(body),
       });
       const init = await resp.json();
@@ -822,7 +290,7 @@
 
       jobId = init.job_id;
       if (stopBtn) stopBtn._ceJobId = jobId;
-      const evResp = await fetch(base + "/events/" + init.job_id);
+      const evResp = await fetch(base + "/events/" + init.job_id, { headers: authHeaders() });
       if (!evResp.ok || !evResp.body) throw new Error("Stream HTTP " + evResp.status);
 
       const reader = evResp.body.getReader();
@@ -895,6 +363,7 @@
               run.message = "Done. Restart code-exec serve to see the details here.";
             }
             drawRun();
+            mascotReact("party");
             if (payload.fetched_context) {
               fetchedContext = payload.fetched_context;
             }
@@ -942,6 +411,7 @@
             run.error = stripAnsi(payload.message);
             rawOutput += "\n[error] " + run.error + "\n";
             drawRun();
+            mascotReact("oops");
             const fix = mode === "apply" ? findStaleRangeFix(planText, run.error) : null;
             if (retryBtn && fix) {
               retryBtn._fixedPlan = fix.fixedPlan;
@@ -973,6 +443,7 @@
         run.error = err.message;
         rawOutput += "\n" + err.message + "\n";
         drawRun();
+        mascotReact("oops");
         const toSend = formatOutputForGemini(mode, false, rawOutput, "");
         sendBtn.dataset.payload = toSend;
         copyBtn.dataset.payload = toSend;
@@ -1395,14 +866,17 @@
   let draftFolder = null;
   let folderChip = null;
 
-  function markDraftSent(event) {
-    if (!draftFolder || !(event.target instanceof Element)) return;
+  function noteSend(event) {
+    if (!(event.target instanceof Element)) return;
     const pressedEnter = event.type === "keydown" && event.key === "Enter" && !event.shiftKey &&
       event.target.closest("rich-textarea");
     const button = event.type === "click" && event.target.closest("input-area-v2 button");
     const clickedSend = button && (button.classList.contains("send-button") ||
       /\b(send|invia|submit)\b/i.test(button.getAttribute("aria-label") || ""));
-    if (pressedEnter || clickedSend) draftFolder.sent = true;
+    if (!pressedEnter && !clickedSend) return;
+    if (draftFolder) draftFolder.sent = true;
+    const draft = document.querySelector("rich-textarea");
+    if (draft && draft.textContent.trim()) mascotReact("send");
   }
 
   function currentChatFolder() {
@@ -1465,8 +939,72 @@
     }
   }
 
+  // The mascot sits on the top edge of the message box, in every chat.
+  let mascot = null;
+  let mascotSeat = null;
+  let mascotBox = null;
+  const mascotResize = new ResizeObserver(() => placeMascot());
+
+  // Gemini is writing while the text of its answer grows. What the extension adds to the
+  // answer does not count.
+  const WRITING_PAUSE_MS = 1500;
+  let writingUntil = 0;
+  let writingTimer = null;
+
+  function noteWriting(records) {
+    const isOurs = (element) => Boolean(element.closest(".ce-bridge-wrap"));
+    const wrote = records.some((record) => {
+      const element = record.target instanceof Element ? record.target : record.target.parentElement;
+      if (!element || !element.closest("model-response") || isOurs(element)) return false;
+      return record.type === "characterData" || Array.from(record.addedNodes).some((node) =>
+        node.textContent.trim() && !(node instanceof Element && isOurs(node)));
+    });
+    if (!wrote) return;
+    writingUntil = Date.now() + WRITING_PAUSE_MS;
+    clearTimeout(writingTimer);
+    writingTimer = setTimeout(refreshMascot, WRITING_PAUSE_MS + 20);
+  }
+
+  function mascotReact(act) {
+    if (mascot && mascotSeat.isConnected) mascot.play(act);
+  }
+
+  function refreshMascot() {
+    const input = document.querySelector("input-area-v2");
+    const box = settings.enabled && settings.mascot && input ? input.querySelector(".text-input-field") || input : null;
+    if (box !== mascotBox) {
+      mascotResize.disconnect();
+      if (box) mascotResize.observe(box);
+      mascotBox = box;
+    }
+    if (!box) {
+      if (mascotSeat) mascotSeat.remove();
+      return;
+    }
+    if (!mascotSeat) {
+      mascotSeat = textElement("div", "ce-buddy-seat", "");
+      mascot = globalThis.createCodeExecBuddy();
+      mascotSeat.append(mascot.element);
+    }
+    if (!mascotSeat.isConnected) document.body.append(mascotSeat);
+    const working = document.querySelector(".ce-bridge-wrap.is-streaming, .ce-run-spinner");
+    const asking = document.querySelector(".ce-ask:not([hidden])");
+    const mood = asking ? "ask" : Date.now() < writingUntil ? "write" : working ? "work" : projectStatus.root ? "ok" : projectStatus.checking ? "pending" : "error";
+    mascot.setMood(mood);
+    placeMascot();
+  }
+
+  function placeMascot() {
+    if (!mascotSeat || !mascotBox) return;
+    const rect = mascotBox.getBoundingClientRect();
+    mascotSeat.hidden = rect.width === 0;
+    mascotSeat.style.left = Math.round(rect.right - 132) + "px";
+    mascotSeat.style.top = Math.round(rect.top - 79) + "px";
+  }
+
   function scan() {
     refreshFolderChip();
+    refreshMascot();
     if (!settings.enabled) {
       refreshServerBar();
       document.querySelectorAll("pre[" + MOUNTED_ATTR + "]").forEach((pre) => {
@@ -1490,9 +1028,18 @@
   Promise.all([loadSettings(), loadHistory()]).then(() => {
     scan();
     void refreshProjectStatus();
-    document.addEventListener("keydown", markDraftSent, true);
-    document.addEventListener("click", markDraftSent, true);
-    const obs = new MutationObserver(() => scan());
+    document.addEventListener("keydown", noteSend, true);
+    document.addEventListener("click", noteSend, true);
+    document.addEventListener("input", (event) => {
+      if (event.target instanceof Element && event.target.closest("rich-textarea")) mascotReact("watch");
+    }, true);
+    window.addEventListener("resize", placeMascot);
+    // Gemini slides the box down when a new chat starts.
+    document.addEventListener("transitionend", placeMascot, true);
+    const obs = new MutationObserver((records) => {
+      noteWriting(records);
+      scan();
+    });
     obs.observe(document.body, { childList: true, subtree: true, characterData: true });
     const poll = () => {
       if (settings.enabled && !document.hidden) void refreshProjectStatus();
@@ -1504,7 +1051,7 @@
   chrome.storage.onChanged.addListener((changes) => {
     if (changes.runHistory) savedRuns = changes.runHistory.newValue || [];
     if (changes.chatFolders) chatFolders = changes.chatFolders.newValue || {};
-    if (!changes.enabled && !changes.autoSend && !changes.port) return;
+    if (!changes.enabled && !changes.autoSend && !changes.mascot && !changes.port && !changes.token) return;
     loadSettings().then(() => {
       scan();
       void refreshProjectStatus();

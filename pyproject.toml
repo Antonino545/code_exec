@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "code-exec"
-version = "1.3.0"
+dynamic = ["version"]
 description = "Deterministic local code executor and guardrailed runtime for AI coding workflows"
 readme = "README.md"
 requires-python = ">=3.9"
@@ -33,6 +33,9 @@ packages = [
     "code_exec.ui",
 ]
 package-dir = {"" = "src"}
+
+[tool.setuptools.dynamic]
+version = { attr = "code_exec._version.__version__" }
 
 [tool.setuptools.package-data]
 "*" = ["*.md"]

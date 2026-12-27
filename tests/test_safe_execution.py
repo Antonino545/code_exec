@@ -5,6 +5,7 @@ import os
 import shlex
 import stat
 import subprocess
+import sys
 import tempfile
 import unittest
 from contextlib import ExitStack
@@ -35,6 +36,9 @@ class SafeExecutionTests(unittest.TestCase):
         self.contexts.enter_context(patch.object(filesystem, "BACKUP_ROOT", self.backups))
         self.contexts.enter_context(patch.object(execution, "ui", MagicMock()))
         self.contexts.enter_context(patch.object(filesystem, "ui", MagicMock()))
+        # The OS sandbox probe runs once per process through subprocess.run: answer it
+        # here, or the first test that counts subprocess calls would see it.
+        self.contexts.enter_context(patch.dict("code_exec.runtime.sandbox._sandbox_probe", {sys.platform: False}))
         self.clipboard = self.contexts.enter_context(patch("code_exec.cli.set_clipboard"))
         self.contexts.enter_context(patch("code_exec.plan.parser.set_clipboard"))
 

@@ -1,0 +1,238 @@
+/* The mascot drawn by buddy.js, sitting on the edge of Gemini's message box.
+   It never gets in the way of a click. */
+.ce-buddy-seat {
+  position: fixed;
+  z-index: 10;
+  line-height: 0;
+  pointer-events: none;
+}
+
+.ce-buddy {
+  width: 108px;
+  height: 90px;
+  overflow: visible;
+}
+
+.ce-buddy * { transform-box: fill-box; }
+
+.ce-buddy-tile { fill: #1a6ff0; transition: fill 0.4s; }
+.ce-buddy-screen { fill: #fff; transition: fill 0.4s; }
+.ce-buddy-hand,
+.ce-buddy-shoe { fill: #124eb0; }
+.ce-buddy-pupil { fill: #1a6ff0; }
+.ce-buddy-lid { fill: #3c4657; }
+.ce-buddy-base { fill: #596579; }
+
+.ce-buddy-ink,
+.ce-buddy-limb,
+.ce-buddy-shine,
+.ce-buddy-lid-mark {
+  fill: none;
+  stroke: #1a6ff0;
+  stroke-width: 4;
+  stroke-linecap: butt;
+  stroke-linejoin: miter;
+}
+
+.ce-buddy-limb { stroke: #124eb0; stroke-width: 4.5; }
+.ce-buddy-shine { stroke: #fff; stroke-width: 2; opacity: 0.45; }
+.ce-buddy-lid-mark { stroke: #8ab4f8; stroke-width: 2; }
+
+.ce-buddy text {
+  fill: #1a6ff0;
+  font: 600 12px ui-monospace, Menlo, Consolas, monospace;
+  opacity: 0;
+}
+
+.dark-theme .ce-buddy text { fill: #8ab4f8; }
+
+/* One face at a time; props come out only when they are needed. */
+.ce-buddy-face,
+.ce-buddy-prop { opacity: 0; }
+
+.ce-buddy[data-face="prompt"] .ce-buddy-prompt,
+.ce-buddy[data-face="happy"] .ce-buddy-happy,
+.ce-buddy[data-face="focus"] .ce-buddy-focus,
+.ce-buddy[data-face="wide"] .ce-buddy-wide,
+.ce-buddy[data-face="dizzy"] .ce-buddy-dizzy,
+.ce-buddy[data-face="yawning"] .ce-buddy-yawning,
+.ce-buddy[data-face="sleep"] .ce-buddy-sleep { opacity: 1; }
+
+.ce-buddy-c1 { fill: #1a6ff0; }
+.ce-buddy-c2 { fill: #f9ab00; }
+.ce-buddy-c3 { fill: #1e8e3e; }
+.ce-buddy-c4 { fill: #d93025; }
+.ce-buddy-mug { fill: #f9ab00; }
+.ce-buddy-smoke { fill: #8a94a6; }
+.ce-buddy-plane { fill: #8ab4f8; stroke: #124eb0; stroke-width: 1.5; stroke-linejoin: miter; }
+.ce-buddy-mug-handle,
+.ce-buddy-steam,
+.ce-buddy-rays { fill: none; stroke: #f9ab00; stroke-width: 2.5; }
+.ce-buddy-steam { stroke: #8a94a6; stroke-width: 2; }
+
+.ce-buddy-laptop {
+  opacity: 0;
+  transform: translateY(8px) scale(0.7);
+  transform-origin: 50% 100%;
+  transition: opacity 0.2s steps(2), transform 0.3s steps(3);
+}
+
+.ce-buddy-rest { transition: opacity 0.2s; }
+
+/* Moves in steps, not smoothly: it is a little machine.
+   Always: it breathes and swings its legs. */
+.ce-buddy-body { transform-origin: 50% 100%; animation: ce-buddy-breathe 3.2s steps(3) infinite; }
+.ce-buddy-leg { transform-origin: 50% 0; animation: ce-buddy-swing 2.4s steps(3) infinite; }
+.ce-buddy-leg-right { animation-delay: -1.2s; }
+
+/* Between two acts it only blinks. The arms turn around the shoulders. */
+.ce-buddy[data-mood="ok"] .ce-buddy-eye { transform-origin: 50% 50%; animation: ce-buddy-blink 4.5s steps(1) infinite; }
+.ce-buddy-arm-left { transform-box: view-box; transform-origin: 30px 62px; }
+.ce-buddy-arm-right { transform-box: view-box; transform-origin: 90px 62px; }
+
+/* Acts. Their lengths are in buddy.js. */
+.ce-buddy[data-act="cheer"] .ce-buddy-figure { animation: ce-buddy-hop 1.2s steps(3) 1; }
+.ce-buddy[data-act="cheer"] .ce-buddy-arm-right { animation: ce-buddy-wave 0.6s steps(3) 4; }
+
+.ce-buddy[data-act="look"] .ce-buddy-pupil { animation: ce-buddy-look 3.2s step-end 1; }
+.ce-buddy[data-act="look"] .ce-buddy-body { animation: ce-buddy-lean 3.2s steps(3) 1; }
+
+.ce-buddy[data-act="coffee"] .ce-buddy-arm-right { opacity: 0; }
+.ce-buddy[data-act="coffee"] .ce-buddy-coffee { opacity: 1; animation: ce-buddy-sip 2.1s steps(4) 2; }
+.ce-buddy[data-act="coffee"] .ce-buddy-steam { animation: ce-buddy-steam 0.7s steps(3) infinite; }
+
+.ce-buddy[data-act="dance"] .ce-buddy-figure { transform-origin: 50% 90%; animation: ce-buddy-dance 0.8s steps(3) 5; }
+.ce-buddy[data-act="dance"] .ce-buddy-arm-right { animation: ce-buddy-wave 0.8s steps(3) 5; }
+.ce-buddy[data-act="dance"] .ce-buddy-arm-left { animation: ce-buddy-wave-left 0.8s steps(3) -0.4s 6; }
+.ce-buddy[data-act="dance"] .ce-buddy-notes text { animation: ce-buddy-float 1.3s steps(3) infinite; }
+.ce-buddy .ce-buddy-notes text:last-child { animation-delay: 0.6s !important; }
+
+.ce-buddy[data-act="juggle"] .ce-buddy-arm-right { animation: ce-buddy-toss 0.4s steps(2) infinite; }
+.ce-buddy[data-act="juggle"] .ce-buddy-arm-left { animation: ce-buddy-toss-left 0.4s steps(2) -0.2s infinite; }
+.ce-buddy[data-act="juggle"] .ce-buddy-balls { opacity: 1; }
+.ce-buddy[data-act="juggle"] .ce-buddy-balls rect { animation: ce-buddy-juggle 1.2s steps(3) infinite; }
+.ce-buddy[data-act="juggle"] .ce-buddy-balls rect:nth-child(2) { animation-delay: -0.4s; }
+.ce-buddy[data-act="juggle"] .ce-buddy-balls rect:nth-child(3) { animation-delay: -0.8s; }
+
+/* Down behind the message box, a peek, and out again: the edge of the box cuts the drawing. */
+.ce-buddy[data-act="hide"] { clip-path: inset(-60px -60px 12% -60px); }
+.ce-buddy[data-act="hide"] .ce-buddy-figure { animation: ce-buddy-hide 4.4s steps(4) 1; }
+.ce-buddy[data-act="hide"] .ce-buddy-pupil { animation: ce-buddy-look 2.2s step-end 1.1s 1; }
+
+.ce-buddy[data-act="yawn"] .ce-buddy-body { animation: ce-buddy-stretch 2.8s steps(4) 1; }
+.ce-buddy[data-act="yawn"] .ce-buddy-arm-right { animation: ce-buddy-raise 2.8s steps(4) 1; }
+.ce-buddy[data-act="yawn"] .ce-buddy-arm-left { animation: ce-buddy-raise-left 2.8s steps(4) 1; }
+
+.ce-buddy[data-act="idea"] .ce-buddy-bulb { opacity: 1; animation: ce-buddy-pop 0.3s steps(3) 1; }
+.ce-buddy[data-act="idea"] .ce-buddy-rays { animation: ce-buddy-cursor 0.4s step-end infinite; }
+
+/* The user is typing: it reads along. */
+.ce-buddy[data-act="watch"] .ce-buddy-pupil { transform: translate(-5px, 6px); }
+.ce-buddy[data-act="watch"] .ce-buddy-body { animation: none; transform: rotate(-4deg); }
+
+.ce-buddy[data-act="send"] .ce-buddy-arm-right { animation: ce-buddy-throw 0.5s steps(3) 1; }
+.ce-buddy[data-act="send"] .ce-buddy-plane { animation: ce-buddy-fly 1.5s steps(12) 1; }
+
+.ce-buddy[data-act="party"] .ce-buddy-figure { animation: ce-buddy-hop 0.8s steps(3) 4; }
+.ce-buddy[data-act="party"] .ce-buddy-arm-right { animation: ce-buddy-wave 0.4s steps(2) 8; }
+.ce-buddy[data-act="party"] .ce-buddy-arm-left { animation: ce-buddy-wave-left 0.4s steps(2) 8; }
+.ce-buddy[data-act="party"] .ce-buddy-confetti { opacity: 1; }
+.ce-buddy[data-act="party"] .ce-buddy-confetti rect { animation: ce-buddy-burst 1.6s steps(5) 2 both; }
+
+.ce-buddy[data-act="oops"] .ce-buddy-figure { animation: ce-buddy-shake 0.3s steps(2) 4; }
+.ce-buddy[data-act="oops"] .ce-buddy-smoke { opacity: 1; }
+.ce-buddy[data-act="oops"] .ce-buddy-smoke rect { opacity: 0; animation: ce-buddy-float 1.5s steps(3) 2; }
+.ce-buddy[data-act="oops"] .ce-buddy-smoke rect:nth-child(2) { animation-delay: 0.3s; }
+
+/* A plan waits for an answer: it asks for attention. */
+.ce-buddy[data-mood="ask"] .ce-buddy-question { opacity: 1; font-size: 22px; animation: ce-buddy-nudge 0.8s steps(3) infinite; }
+.ce-buddy[data-mood="ask"] .ce-buddy-arm-right { animation: ce-buddy-wave 0.6s steps(3) infinite; }
+
+.ce-buddy[data-mood="pending"] .ce-buddy-cursor { animation: ce-buddy-cursor 0.9s step-end infinite; }
+
+/* Writing: laptop out, eyes on the lines, code flying off. */
+.ce-buddy:is([data-mood="write"], [data-mood="work"]) .ce-buddy-laptop { opacity: 1; transform: none; }
+.ce-buddy:is([data-mood="write"], [data-mood="work"]) .ce-buddy-rest { opacity: 0; }
+.ce-buddy:is([data-mood="write"], [data-mood="work"]) .ce-buddy-pupil { animation: ce-buddy-read 1.6s steps(3) infinite; }
+.ce-buddy:is([data-mood="write"], [data-mood="work"]) .ce-buddy-type-left { animation: ce-buddy-type 0.26s step-end infinite; }
+.ce-buddy:is([data-mood="write"], [data-mood="work"]) .ce-buddy-type-right { animation: ce-buddy-type 0.26s step-end -0.13s infinite; }
+.ce-buddy:is([data-mood="write"], [data-mood="work"]) .ce-buddy-code text { animation: ce-buddy-float 2.1s steps(3) infinite; }
+.ce-buddy .ce-buddy-code text:nth-child(2) { animation-delay: 0.7s !important; }
+.ce-buddy .ce-buddy-code text:nth-child(3) { animation-delay: 1.4s !important; }
+
+/* No server: it sleeps. */
+.ce-buddy[data-mood="error"] .ce-buddy-tile { fill: #7d8797; }
+.ce-buddy[data-mood="error"] .ce-buddy-screen { fill: #2b3444; }
+.ce-buddy[data-mood="error"] .ce-buddy-ink { stroke: #9fb0c8; }
+.ce-buddy[data-mood="error"] :is(.ce-buddy-hand, .ce-buddy-shoe) { fill: #596579; }
+.ce-buddy[data-mood="error"] .ce-buddy-limb { stroke: #596579; }
+.ce-buddy[data-mood="error"] .ce-buddy-leg { animation: none; }
+.ce-buddy[data-mood="error"] .ce-buddy-zzz text { fill: #7d8797; animation: ce-buddy-float 3s steps(3) infinite; }
+.ce-buddy[data-mood="error"] .ce-buddy-zzz text:last-child { animation-delay: 1.2s; }
+
+@keyframes ce-buddy-breathe { 50% { transform: scaleY(0.975); } }
+@keyframes ce-buddy-swing { 0%, 100% { transform: rotate(9deg); } 50% { transform: rotate(-9deg); } }
+@keyframes ce-buddy-hop { 0%, 100% { transform: none; } 50% { transform: translateY(-10px); } }
+@keyframes ce-buddy-wave { 0%, 100% { transform: rotate(-125deg); } 50% { transform: rotate(-85deg); } }
+@keyframes ce-buddy-wave-left { 0%, 100% { transform: rotate(125deg); } 50% { transform: rotate(85deg); } }
+@keyframes ce-buddy-look {
+  0%, 85%, 100% { transform: none; }
+  10%, 60% { transform: translateX(-6px); }
+  35%, 72% { transform: translateX(6px); }
+}
+@keyframes ce-buddy-lean { 0%, 100% { transform: none; } 25% { transform: rotate(-5deg); } 50%, 75% { transform: rotate(5deg); } }
+@keyframes ce-buddy-sip { 0%, 25%, 90%, 100% { transform: none; } 45%, 75% { transform: translate(-13px, -9px) rotate(-14deg); } }
+@keyframes ce-buddy-steam { 0% { opacity: 0.9; } 100% { opacity: 0; transform: translateY(-5px); } }
+@keyframes ce-buddy-dance {
+  0%, 50%, 100% { transform: none; }
+  25% { transform: translateY(-4px) rotate(-9deg); }
+  75% { transform: translateY(-4px) rotate(9deg); }
+}
+@keyframes ce-buddy-toss { 0%, 100% { transform: rotate(-70deg); } 50% { transform: rotate(-100deg); } }
+@keyframes ce-buddy-toss-left { 0%, 100% { transform: rotate(70deg); } 50% { transform: rotate(100deg); } }
+@keyframes ce-buddy-juggle {
+  0%, 100% { transform: translate(-46px, 26px); }
+  17% { transform: translate(-28px, -8px); }
+  33% { transform: translate(0, -20px); }
+  50% { transform: translate(28px, -8px); }
+  67% { transform: translate(46px, 26px); }
+  83% { transform: translate(0, 4px); }
+}
+@keyframes ce-buddy-hide {
+  0%, 92%, 100% { transform: none; }
+  14%, 24% { transform: translateY(66px); }
+  34%, 66% { transform: translateY(25px); }
+  74%, 80% { transform: translateY(66px); }
+  87% { transform: translateY(-12px); }
+}
+@keyframes ce-buddy-stretch { 0%, 100% { transform: none; } 30%, 70% { transform: scale(0.96, 1.08); } }
+@keyframes ce-buddy-raise { 0%, 100% { transform: none; } 30%, 70% { transform: rotate(-130deg); } }
+@keyframes ce-buddy-raise-left { 0%, 100% { transform: none; } 30%, 70% { transform: rotate(130deg); } }
+@keyframes ce-buddy-pop { 0% { transform: translateY(10px) scale(0.4); } 100% { transform: none; } }
+@keyframes ce-buddy-throw { 0%, 100% { transform: none; } 50% { transform: rotate(-125deg); } }
+@keyframes ce-buddy-fly {
+  0% { opacity: 1; transform: none; }
+  75% { opacity: 1; }
+  100% { opacity: 0; transform: translate(30px, -110px) rotate(-30deg); }
+}
+@keyframes ce-buddy-burst {
+  0% { opacity: 0; transform: none; }
+  15%, 60% { opacity: 1; }
+  50% { transform: translate(calc(var(--x) * 0.8), var(--y)) rotate(180deg); }
+  100% { opacity: 0; transform: translate(var(--x), 30px) rotate(360deg); }
+}
+@keyframes ce-buddy-shake { 0%, 100% { transform: translateX(-3px); } 50% { transform: translateX(3px); } }
+@keyframes ce-buddy-nudge { 0%, 100% { transform: none; } 50% { transform: translateY(-6px); } }
+@keyframes ce-buddy-blink { 0%, 90%, 100% { transform: none; } 95% { transform: scaleY(0.1); } }
+@keyframes ce-buddy-cursor { 50% { opacity: 0; } }
+@keyframes ce-buddy-read { 0%, 100% { transform: translate(-3px, 2px); } 80% { transform: translate(3px, 2px); } }
+@keyframes ce-buddy-type { 50% { transform: translateY(-3.5px); } }
+@keyframes ce-buddy-float {
+  0% { opacity: 0; transform: translateY(8px); }
+  30% { opacity: 0.9; }
+  100% { opacity: 0; transform: translateY(-14px); }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .ce-buddy * { animation: none !important; transition: none !important; }
+}

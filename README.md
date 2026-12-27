@@ -32,6 +32,7 @@ irm https://raw.githubusercontent.com/Antonino545/code_exec/main/install.ps1 | i
    ```bash
    code-exec serve
    ```
+   Copy the token it prints into the extension popup (once), then **Save and check**.
 5. **In Gemini**, click **Add context** to attach a project bundle and insert `@code-exec `, then review and **Apply** plans from the chat toolbar.
 
 ### Review & execution loop
@@ -60,7 +61,7 @@ Every step is listed before anything touches your files. Click a step to see wha
 Privacy & local scope:
 
 - Your drafts are never sent for you, unless you turn on **Auto-send** in the popup.
-- The server listens on this computer only. The page's own scripts cannot approve commands, commit or read your project context.
+- The server listens on this computer only, answers only to `127.0.0.1` or `localhost`, and requires the token. The page's own scripts cannot approve commands, commit or read your project context.
 - The last 40 runs are saved in your browser only.
 
 ## Guardrails & approvals

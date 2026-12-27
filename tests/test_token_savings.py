@@ -66,6 +66,102 @@ class TokenSavingsTests(unittest.TestCase):
             (root / "pkg/m.py").write_text("def f():\n    pass\n" * 30)
             self.assertIn("FETCH pkg/m.py:", generate_skeleton(root / "pkg/m.py", root=root))
 
+    def test_bundle_keeps_readme_and_instruction_files_whole_and_first(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp).resolve()
+            readme = "# Demo\n" + "```bash\nrun\n```\n" * 30 + "x" * 900 + "\n"
+            (root / "README.md").write_text(readme)
+            (root / ".github").mkdir()
+            (root / ".github/copilot-instructions.md").write_text("rule\n" * 60)
+            (root / "CLAUDE.md").write_text("rule\n" * 6000)
+            (root / "a.py").write_text("x = 1\n")
+
+            create_plan_bundle(root=root)
+            bundle = (root / ".code_exec/PROJECT_CONTEXT.md").read_text()
+            self.assertIn(f"````md\n{readme}\n````", bundle)
+            self.assertLess(bundle.index("### File: `README.md`"), bundle.index("### File: `a.py`"))
+            self.assertIn("rule\n" * 60, bundle)
+            self.assertIn("FETCH CLAUDE.md:4001-6000", bundle)
+
+    def test_outline_lists_functions_inside_a_wrapped_script(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            script = Path(tmp) / "content.js"
+            script.write_text(
+                "(() => {\n"
+                '  const PLAN_RE = /^x/m;\n'
+                "  let count = 0;\n"
+                "  function find(doc, { deep }) {\n"
+                "    const inner = () => 1;\n"
+                "  }\n"
+                "  async function send() {\n"
+                "  }\n"
+                "  const isOpen = (el) => !el.hidden;\n"
+                + "  count += 1;\n" * 40
+                + "})();\n"
+            )
+            outline = generate_skeleton(script)
+            for expected in (
+                "  const PLAN_RE ... (line 2)",
+                "  function find(doc, { deep }) ... (line 4)",
+                "  async function send() ... (line 7)",
+                "  const isOpen = (el) => ... (line 9)",
+            ):
+                self.assertIn(expected, outline)
+            self.assertNotIn("inner", outline)
+            self.assertNotIn("let count", outline)
+
+    def test_bundle_index_says_what_each_file_does_and_imports(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp).resolve()
+            (root / "src/pkg").mkdir(parents=True)
+            (root / "src/pkg/__init__.py").write_text("")
+            (root / "src/pkg/store.py").write_text('"""src/pkg/store.py - Saves notes. Second sentence."""\n')
+            (root / "src/pkg/util.py").write_text("x = 1\n")
+            (root / "src/pkg/app.py").write_text(
+                "import os\nfrom pkg import store\ndef f():\n    from .util import x\n"
+            )
+            (root / "web.js").write_text("// Draws the\n// toolbar. More.\nrun();\n")
+
+            create_plan_bundle(root=root)
+            bundle = (root / ".code_exec/PROJECT_CONTEXT.md").read_text()
+            self.assertIn("- `src/pkg/store.py`: Saves notes.\n", bundle)
+            self.assertIn("- `src/pkg/app.py` (imports store, util)\n", bundle)
+            self.assertIn("- `web.js`: Draws the toolbar.\n", bundle)
+
+    def test_python_outline_shows_types_fields_and_constants(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            module = Path(tmp) / "m.py"
+            module.write_text(
+                "LIMIT = 40\n"
+                f"NAMES = {list(range(50))}\n"
+                "API_TOKEN = 'abc123'\n"
+                "logger = object()\n"
+                "class Op:\n"
+                "    command: str\n"
+                "    data: str | None = None\n"
+                "    def __init__(self, a):\n"
+                "        self.a = self.b = a\n"
+                "async def run(op: Op, *rest: int, deep: bool = False) -> list[str]:\n"
+                "    pass\n" + "\n" * 40
+            )
+            outline = generate_skeleton(module)
+            for expected in (
+                "LIMIT = 40 (line 1)", "NAMES = ... (line 2)", "API_TOKEN = ... (line 3)",
+                "    command: str\n", "    data: str | None = None\n", "    # attributes: a, b\n",
+                "async def run(op: Op, *rest: int, deep: bool=False) -> list[str]: ... (lines 10-11)",
+            ):
+                self.assertIn(expected, outline)
+            self.assertNotIn("abc123", outline)
+            self.assertNotIn("logger", outline)
+
+    def test_bundle_keeps_pyproject_whole(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp).resolve()
+            config = "[project]\n" + "".join(f"k{i} = {i}\n" for i in range(80))
+            (root / "pyproject.toml").write_text(config)
+            create_plan_bundle(root=root)
+            self.assertIn(config, (root / ".code_exec/PROJECT_CONTEXT.md").read_text())
+
     def test_command_line_numbers_match_the_menu(self):
         with tempfile.TemporaryDirectory() as tmp, patch.object(code_exec, "ui", MagicMock()), \
              patch.object(code_exec, "set_clipboard") as copy, patch.object(code_exec, "undo_last_run", return_value=(True, "ok")) as undo, \

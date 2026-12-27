@@ -55,6 +55,19 @@
   flex: none;
 }
 
+/* The logo is the mascot's face: it winks now and then, unless the server is off. */
+.ce-logo-eye {
+  transform-origin: 5.8px 8px;
+  animation: ce-wink 5s ease-in-out infinite;
+}
+
+.ce-folder-chip[data-state="off"] .ce-logo-eye { animation: none; }
+
+@keyframes ce-wink {
+  0%, 92%, 100% { transform: none; }
+  96% { transform: scaleY(0.1); }
+}
+
 /* A plan: no frame and no background, it is part of the reply. */
 .ce-bridge-wrap {
   margin: 12px 0;
@@ -647,6 +660,7 @@ summary.ce-run-head:hover { background: var(--ce-hover); }
 
 @media (prefers-reduced-motion: reduce) {
   .ce-bridge-wrap.is-streaming .ce-logo,
+  .ce-logo-eye,
   .ce-run-spinner::before { animation: none; }
   .ce-bridge-op-toggle .ce-icon { transition: none; }
 }

@@ -19,30 +19,34 @@ const REQUESTS = {
   },
 };
 
-function readPort() {
+function readConnection() {
   return new Promise((resolve, reject) => {
-    chrome.storage.local.get({ port: 8765 }, (settings) => {
+    chrome.storage.local.get({ port: 8765, token: "" }, (settings) => {
       const storageError = chrome.runtime.lastError;
       if (storageError) {
         reject(new Error("Could not load extension settings: " + storageError.message));
         return;
       }
       const port = Number(settings.port);
-      if (Number.isInteger(port) && port > 0 && port < 65536) resolve(port);
+      if (Number.isInteger(port) && port > 0 && port < 65536) resolve({ port, token: String(settings.token || "") });
       else reject(new Error("The local server port is invalid."));
     });
   });
 }
 
 async function callServer(request, message) {
-  const port = await readPort();
+  const { port, token } = await readConnection();
   const controller = new AbortController();
   const timeout = setTimeout(() => controller.abort(), request.timeout);
   try {
     const response = await fetch("http://127.0.0.1:" + port + request.path, {
       method: "POST",
       cache: "no-store",
-      headers: { "Content-Type": "application/json", "X-Code-Exec-Client": "extension" },
+      headers: {
+        "Authorization": "Bearer " + token,
+        "Content-Type": "application/json",
+        "X-Code-Exec-Client": "extension",
+      },
       body: JSON.stringify(request.body(message)),
       signal: controller.signal,
     });

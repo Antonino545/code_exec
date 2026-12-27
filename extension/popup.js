@@ -1,9 +1,11 @@
 const enabledEl = document.getElementById("enabled");
 const autoSendEl = document.getElementById("autoSend");
 const portEl = document.getElementById("port");
+const tokenEl = document.getElementById("token");
 const statusEl = document.getElementById("status");
 const statusMessageEl = document.getElementById("status-message");
 const serverRootEl = document.getElementById("server-root");
+const mascotEl = document.getElementById("mascot");
 const saveBtn = document.getElementById("save");
 
 function setStatus(message, state = "", root = "") {
@@ -33,13 +35,14 @@ function storageSet(data) {
   });
 }
 
-async function checkHealth(port) {
+async function checkHealth(port, token) {
   setStatus("Checking connection…", "pending");
   const controller = new AbortController();
   const timeout = setTimeout(() => controller.abort(), 4000);
   try {
     const resp = await fetch("http://127.0.0.1:" + port + "/health", {
       signal: controller.signal,
+      headers: { Authorization: "Bearer " + token },
     });
     const data = await resp.json();
     if (!resp.ok) throw new Error(data.error || "HTTP " + resp.status);
@@ -58,11 +61,13 @@ async function checkHealth(port) {
 async function initialize() {
   saveBtn.disabled = true;
   try {
-    const data = await storageGet({ enabled: true, autoSend: false, port: 8765 });
+    const data = await storageGet({ enabled: true, autoSend: false, mascot: true, port: 8765, token: "" });
     enabledEl.checked = Boolean(data.enabled);
     autoSendEl.checked = Boolean(data.autoSend);
+    mascotEl.checked = Boolean(data.mascot);
     portEl.value = String(data.port);
-    await checkHealth(data.port);
+    tokenEl.value = data.token;
+    await checkHealth(data.port, data.token);
   } catch (error) {
     setStatus("Could not load settings: " + error.message, "error");
   } finally {
@@ -70,8 +75,15 @@ async function initialize() {
   }
 }
 
+// Only a matter of looks: it applies at once, without "Save and check".
+mascotEl.addEventListener("change", () => {
+  storageSet({ mascot: mascotEl.checked })
+    .catch((error) => setStatus("Could not save settings: " + error.message, "error"));
+});
+
 saveBtn.addEventListener("click", async () => {
   const port = Number(portEl.value);
+  const token = tokenEl.value.trim();
   if (!Number.isInteger(port) || port < 1 || port > 65535) {
     setStatus("Enter a whole port number from 1 to 65535.", "error");
     portEl.focus();
@@ -86,8 +98,9 @@ saveBtn.addEventListener("click", async () => {
       enabled: enabledEl.checked,
       autoSend: autoSendEl.checked,
       port,
+      token,
     });
-    await checkHealth(port);
+    await checkHealth(port, token);
   } catch (error) {
     setStatus("Could not save settings: " + error.message, "error");
   } finally {

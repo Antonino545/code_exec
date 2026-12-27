@@ -26,6 +26,7 @@ import os
 import sys
 from pathlib import Path
 
+from code_exec._version import __version__
 from code_exec.ui.terminal import ui
 from code_exec.runtime.policy import assess
 from code_exec.runtime.sandbox import sandbox_available
@@ -181,7 +182,7 @@ def _main_impl(argv=None) -> int:
     args = parser.parse_args(argv)
 
     if args.version:
-        print("code-exec 1.3.0")
+        print(f"code-exec {__version__}")
         return 0
 
     if args.project_dir:
