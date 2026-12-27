@@ -209,13 +209,6 @@ input[type="password"]:focus-visible {
   color: var(--ce-muted);
 }
 
-.ce-status-root {
-  display: block;
-  margin-top: 3px;
-  color: var(--ce-muted);
-  font-size: 10px;
-}
-
 :focus-visible {
   outline: 2px solid var(--ce-focus);
   outline-offset: 2px;
@@ -281,3 +274,37 @@ input[type="password"]:focus-visible {
 
 .ce-history-detail { color: var(--ce-muted); font-size: 11px; }
 [hidden] { display: none !important; }
+
+.ce-project-name {
+  margin: 0;
+  font-weight: 600;
+  overflow-wrap: anywhere;
+}
+
+.ce-project-path {
+  overflow-wrap: anywhere;
+}
+
+#recent {
+  max-width: 100%;
+  font: inherit;
+  color: var(--ce-text);
+  background: var(--ce-surface);
+  border: 1px solid var(--ce-border);
+  border-radius: 6px;
+}
+
+.ce-settings {
+  margin-top: 10px;
+}
+
+.ce-settings > summary {
+  cursor: pointer;
+  padding: 6px 2px;
+  font-weight: 600;
+  color: var(--ce-muted);
+}
+
+.ce-settings > summary + .ce-popup-card {
+  margin-top: 4px;
+}

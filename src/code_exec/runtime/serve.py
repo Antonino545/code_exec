@@ -9,6 +9,7 @@ import queue
 import subprocess
 import sys
 import threading
+import time
 import uuid
 from collections import OrderedDict
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
@@ -24,9 +25,12 @@ from code_exec.runtime.execution import apply_plan, generate_plan_diff, prefligh
 from code_exec.io.fs import clear_thread_stop, is_thread_stopped, stop_thread_commands, undo_last_run
 from code_exec.io.git import perform_git_commit, uncommitted_paths
 from code_exec.plan.parser import extract_plan, parse_operations
+from code_exec.runtime.picker import PickerError, folder_problem, pick_folder
 from code_exec.runtime.policy import assess
 from code_exec.runtime.sandbox import sandbox_available
-from code_exec.core.settings import allowed_commands, bridge_token, remember_commands
+from code_exec.core.settings import (
+    allowed_commands, bridge_token, remember_commands, remember_project, saved_projects,
+)
 from code_exec.core.types import OpError, ROOT
 from code_exec.ui.banner import print_banner
 from code_exec.ui.mascot import Mascot
@@ -357,9 +361,15 @@ def serve(
     port: int = 8765,
     timeout: int = 120,
     roots: list[Path] | None = None,
+    background: bool = False,
 ) -> int:
-    active_root = (root or ROOT).resolve()
-    registered_roots: list[Path] = [active_root]
+    # A server started at login has no meaningful current folder: it serves only chosen ones.
+    if background:
+        initial = [p.resolve() for p in saved_projects() if p.is_dir()]
+    else:
+        initial = [(root or ROOT).resolve()]
+    active_root = initial[0] if initial else None
+    registered_roots: list[Path] = list(initial)
     for extra in (roots or []):
         resolved_extra = Path(extra).resolve()
         if resolved_extra.is_dir() and resolved_extra not in registered_roots:
@@ -372,6 +382,46 @@ def serve(
     jobs_lock = threading.Lock()
     token = bridge_token()
     mascot = Mascot(busy=lambda: bool(job_threads))
+    picker: dict[str, Any] = {"state": "idle", "error": "", "at": 0.0}
+    extension_seen = 0.0  # Last time the popup asked how the server is.
+
+    def _add_root(candidate: Path) -> list[str]:
+        with jobs_lock:
+            if candidate not in registered_roots:
+                registered_roots.append(candidate)
+                root_locks[candidate] = threading.Lock()
+            return [str(r) for r in registered_roots]
+
+    def _activate(candidate: Path) -> None:
+        nonlocal active_root
+        _add_root(candidate)
+        with jobs_lock:
+            active_root = candidate
+        remember_project(candidate)
+
+    def _choose_folder() -> None:
+        state, error = "error", ""
+        try:
+            chosen = pick_folder()
+            if chosen is None:
+                state = "cancelled"
+            else:
+                error = folder_problem(chosen)
+                if not error:
+                    _activate(chosen)
+                    state = "selected"
+        except PickerError as exc:
+            error = str(exc)
+        except Exception as exc:
+            error = f"Could not select the folder: {exc}"
+        finally:
+            with jobs_lock:
+                picker.update(state=state, error=error, at=time.time())
+
+    def _no_root(requested: Any) -> str:
+        if requested:
+            return f"Unknown project root: {requested}"
+        return "No project selected. Click Select Project in the extension popup."
 
     def _lock_for(target: Path) -> threading.Lock:
         with jobs_lock:
@@ -515,16 +565,23 @@ def serve(
             self.end_headers()
 
         def do_GET(self) -> None:
+            nonlocal extension_seen
             if not self._authorized():
                 return
             if self.path == "/health":
+                if _is_extension_request(self.headers.get("Origin", ""), self.headers.get("X-Code-Exec-Client", "")):
+                    extension_seen = time.time()
                 with jobs_lock:
                     roots_list = [str(r) for r in registered_roots]
+                    current = str(active_root) if active_root else ""
+                    picker_now = dict(picker)
                 self._send_json(200, {
                     "ok": True,
                     "version": __version__,
-                    "root": str(active_root),
+                    "root": current,
                     "roots": roots_list,
+                    "picker": picker_now,
+                    "extension_seen": extension_seen,
                 })
                 return
             if self.path.split("?", 1)[0] == "/context":
@@ -533,7 +590,7 @@ def serve(
                     requested = qs.get("root", [""])[0]
                     target_root = _resolve_request_root(requested)
                     if target_root is None:
-                        self._send_json(404, {"error": f"Unknown project root: {requested}"})
+                        self._send_json(404, {"error": _no_root(requested)})
                         return
                     self._send_context(_read_project_context, target_root)
                 return
@@ -575,9 +632,9 @@ def serve(
         def do_POST(self) -> None:
             if not self._authorized():
                 return
-            if self.path in {"/context", "/roots", "/approve", "/commit", "/stop"} and not self._from_extension():
+            if self.path in {"/context", "/roots", "/select-project", "/approve", "/commit", "/stop", "/shutdown"} and not self._from_extension():
                 return
-            if self.path not in {"/plan", "/context", "/roots", "/approve", "/commit", "/stop"}:
+            if self.path not in {"/plan", "/select-project", "/context", "/roots", "/approve", "/commit", "/stop", "/shutdown"}:
                 self._send_json(404, {"error": "Not found"})
                 return
             try:
@@ -599,18 +656,42 @@ def serve(
                 if not candidate.is_dir():
                     self._send_json(400, {"error": f"Directory does not exist: {raw_root}"})
                     return
-                with jobs_lock:
-                    if candidate not in registered_roots:
-                        registered_roots.append(candidate)
-                        root_locks[candidate] = threading.Lock()
-                    roots_list = [str(r) for r in registered_roots]
+                if payload.get("activate"):
+                    # Switching is for folders already chosen; a new one goes through the folder window.
+                    with jobs_lock:
+                        known = candidate in registered_roots
+                    error = folder_problem(candidate) if known else _no_root(raw_root)
+                    if error:
+                        self._send_json(409, {"error": error})
+                        return
+                    _activate(candidate)
+                roots_list = _add_root(candidate)
                 self._send_json(200, {"ok": True, "root": str(candidate), "roots": roots_list})
+                return
+
+            if self.path == "/shutdown":
+                # Windows has no service manager to stop the server started at login.
+                if not background:
+                    self._send_json(409, {"error": "Stop this server from its terminal."})
+                    return
+                self._send_json(200, {"ok": True})
+                threading.Thread(target=self.server.shutdown, daemon=True).start()
+                return
+
+            if self.path == "/select-project":
+                # Answers at once: the popup closes when the window takes the focus, and reads /health later.
+                with jobs_lock:
+                    already_open = picker["state"] == "open"
+                    picker.update(state="open", error="", at=time.time())
+                if not already_open:
+                    threading.Thread(target=_choose_folder, daemon=True).start()
+                self._send_json(202, {"ok": True})
                 return
 
             if self.path == "/context":
                 target_root = _resolve_request_root(payload.get("root"))
                 if target_root is None:
-                    self._send_json(404, {"error": f"Unknown project root: {payload.get('root')}"})
+                    self._send_json(404, {"error": _no_root(payload.get("root"))})
                     return
                 lock = _lock_for(target_root)
                 self._send_context(lambda r: _build_project_context(r, lock), target_root)
@@ -633,7 +714,7 @@ def serve(
 
             target_root = _resolve_request_root(payload.get("root"))
             if target_root is None:
-                self._send_json(404, {"error": f"Unknown project root: {payload.get('root')}"})
+                self._send_json(404, {"error": _no_root(payload.get("root"))})
                 return
 
             plan_text = str(payload.get("plan", ""))
@@ -690,11 +771,14 @@ def serve(
         updated_roots = _register_with_existing_server(port, registered_roots, token)
         if updated_roots is not None:
             print_banner(port, "attached", registered_roots, active_count=len(updated_roots))
-            _print_token()
+            if not background:
+                _print_token()
             return 0
         raise
     print_banner(port, "ready", registered_roots)
-    _print_token()
+    # The background server's output is a log file: the token does not belong there.
+    if not background:
+        _print_token()
     try:
         with mascot:
             server.serve_forever()

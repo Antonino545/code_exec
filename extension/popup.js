@@ -4,15 +4,84 @@ const portEl = document.getElementById("port");
 const tokenEl = document.getElementById("token");
 const statusEl = document.getElementById("status");
 const statusMessageEl = document.getElementById("status-message");
-const serverRootEl = document.getElementById("server-root");
 const mascotEl = document.getElementById("mascot");
 const saveBtn = document.getElementById("save");
 
-function setStatus(message, state = "", root = "") {
+const projectNameEl = document.getElementById("project-name");
+const projectPathEl = document.getElementById("project-path");
+const projectMessageEl = document.getElementById("project-message");
+const recentFieldEl = document.getElementById("recent-field");
+const recentEl = document.getElementById("recent");
+const selectProjectBtn = document.getElementById("select-project");
+const settingsEl = document.getElementById("settings");
+let connection = { port: 8765, token: "" };
+let pickerTimer = 0;
+
+function setStatus(message, state = "") {
   statusMessageEl.textContent = message;
   statusEl.dataset.state = state;
-  serverRootEl.textContent = root;
-  serverRootEl.title = root;
+}
+
+const baseName = (path) => path.split(/[\\/]/).filter(Boolean).pop() || path;
+
+async function callServer(path, body) {
+  const controller = new AbortController();
+  const timeout = setTimeout(() => controller.abort(), 4000);
+  try {
+    const resp = await fetch("http://127.0.0.1:" + connection.port + path, {
+      method: body ? "POST" : "GET",
+      cache: "no-store",
+      signal: controller.signal,
+      headers: {
+        Authorization: "Bearer " + connection.token,
+        "Content-Type": "application/json",
+        "X-Code-Exec-Client": "extension",
+      },
+      body: body ? JSON.stringify(body) : undefined,
+    });
+    const data = await resp.json();
+    if (!resp.ok) {
+      throw new Error(data.error === "Not found" ? "Restart code-exec serve: this version is too old." : data.error || "HTTP " + resp.status);
+    }
+    return data;
+  } finally {
+    clearTimeout(timeout);
+  }
+}
+
+function showProject(data) {
+  const root = data && data.root ? data.root : "";
+  projectNameEl.textContent = root ? baseName(root) : "No project selected";
+  projectPathEl.textContent = root;
+  projectPathEl.title = root;
+  const roots = data && Array.isArray(data.roots) ? data.roots : [];
+  recentFieldEl.hidden = !data || !data.picker || roots.length < 2;
+  recentEl.replaceChildren(...roots.map((path) => {
+    const option = new Option(baseName(path), path, false, path === root);
+    option.title = path;
+    return option;
+  }));
+
+  const picker = data && data.picker;
+  const open = Boolean(picker && picker.state === "open");
+  selectProjectBtn.disabled = !picker || open;
+  clearTimeout(pickerTimer);
+  if (!data) {
+    projectMessageEl.textContent = connection.token
+      ? "Check Settings below, or run: code-exec setup"
+      : "Run code-exec setup, then paste the token in Settings below.";
+  } else if (!picker) {
+    projectMessageEl.textContent = "Update and restart code-exec serve to choose folders here.";
+  } else if (open) {
+    projectMessageEl.textContent = "Choose a folder in the window that opened.";
+    pickerTimer = setTimeout(() => checkHealth(), 1000);
+  } else {
+    // The result stays on the server, so it is still here if the window closed this popup.
+    const recent = Date.now() / 1000 - picker.at < 60;
+    projectMessageEl.textContent = !recent ? ""
+      : picker.state === "cancelled" ? "Selection cancelled: the project did not change."
+        : picker.state === "error" ? picker.error : "";
+  }
 }
 
 function storageGet(defaults) {
@@ -35,28 +104,43 @@ function storageSet(data) {
   });
 }
 
-async function checkHealth(port, token) {
-  setStatus("Checking connection…", "pending");
-  const controller = new AbortController();
-  const timeout = setTimeout(() => controller.abort(), 4000);
+async function checkHealth() {
   try {
-    const resp = await fetch("http://127.0.0.1:" + port + "/health", {
-      signal: controller.signal,
-      headers: { Authorization: "Bearer " + token },
-    });
-    const data = await resp.json();
-    if (!resp.ok) throw new Error(data.error || "HTTP " + resp.status);
+    const data = await callServer("/health");
     if (!data || data.ok !== true) throw new Error("Invalid server response.");
-    setStatus("Server connected", "ok", data.root || "");
+    setStatus("Server connected", "ok");
+    showProject(data);
   } catch (error) {
     const message = error.name === "AbortError"
       ? "Timed out: the server did not respond."
       : "Server unavailable: " + error.message;
     setStatus(message, "error");
-  } finally {
-    clearTimeout(timeout);
+    // The port and token that fix this are in there.
+    settingsEl.open = true;
+    showProject(null);
   }
 }
+
+selectProjectBtn.addEventListener("click", async () => {
+  selectProjectBtn.disabled = true;
+  try {
+    await callServer("/select-project", {});
+    await checkHealth();
+  } catch (error) {
+    selectProjectBtn.disabled = false;
+    projectMessageEl.textContent = error.message;
+  }
+});
+
+recentEl.addEventListener("change", async () => {
+  try {
+    await callServer("/roots", { root: recentEl.value, activate: true });
+    await checkHealth();
+  } catch (error) {
+    await checkHealth();
+    projectMessageEl.textContent = error.message;
+  }
+});
 
 async function initialize() {
   saveBtn.disabled = true;
@@ -67,7 +151,8 @@ async function initialize() {
     mascotEl.checked = Boolean(data.mascot);
     portEl.value = String(data.port);
     tokenEl.value = data.token;
-    await checkHealth(data.port, data.token);
+    connection = { port: data.port, token: data.token };
+    await checkHealth();
   } catch (error) {
     setStatus("Could not load settings: " + error.message, "error");
   } finally {
@@ -100,7 +185,9 @@ saveBtn.addEventListener("click", async () => {
       port,
       token,
     });
-    await checkHealth(port, token);
+    connection = { port, token };
+    setStatus("Checking connection…", "pending");
+    await checkHealth();
   } catch (error) {
     setStatus("Could not save settings: " + error.message, "error");
   } finally {

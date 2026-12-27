@@ -33,6 +33,13 @@ irm https://raw.githubusercontent.com/Antonino545/code_exec/main/install.ps1 | i
    code-exec serve
    ```
    Copy the token it prints into the extension popup (once), then **Save and check**.
+
+   Or let the guided setup page do it (macOS, Windows and Linux), which the installer also offers:
+   ```bash
+   code-exec setup
+   ```
+   It shows how to add the extension, turns on the server at login and copies the token. Then choose your folder with **Select Project** in the popup. Linux needs `zenity` or `kdialog` for the folder window. Without the page: `code-exec autostart install | status | uninstall`. After `code-exec update`, run `autostart install` again to restart the server.
+
 5. **In Gemini**, click **Add context** to attach a project bundle and insert `@code-exec `, then review and **Apply** plans from the chat toolbar.
 
 ### Review & execution loop

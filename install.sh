@@ -122,4 +122,16 @@ case ":$PATH:" in
         ;;
 esac
 
+# 7. Offer the guided setup page (extension, start at login, token)
+# Piped from curl, stdin is the script: ask on the terminal. Without one, change nothing.
+if { exec 3</dev/tty; } 2>/dev/null; then
+    printf "Open the setup page for the browser extension? [Y/n] "
+    read -r ANSWER <&3 || ANSWER="n"
+    exec 3<&-
+    case "$ANSWER" in
+        ""|[yY]*) python3 "$INSTALL_DIR/code_exec.py" setup \
+            || echo -e "${AMBER}!${RESET} Try later: code-exec setup" ;;
+    esac
+fi
+
 echo -e "\n${BOLD}${GREEN}Installation complete!${RESET} Run ${CYAN}code-exec --help${RESET} to get started."

@@ -88,3 +88,23 @@ def remember_commands(root: Path, commands: list[str]) -> bool:
         project["allow"] = sorted(set(project.get("allow", [])) | set(commands))
 
     return _update(change)
+
+
+_MAX_PROJECTS = 10
+
+
+def saved_projects() -> list[Path]:
+    """Folders chosen from the extension, the active one first."""
+    saved = (_load() or {}).get("served")
+    if not isinstance(saved, list):
+        return []
+    return [Path(item) for item in saved if isinstance(item, str) and item]
+
+
+def remember_project(root: Path) -> bool:
+    """Make `root` the folder a background server starts with."""
+    def change(data: dict) -> None:
+        older = [item for item in data.get("served", []) if item != str(root)]
+        data["served"] = [str(root), *older][:_MAX_PROJECTS]
+
+    return _update(change)

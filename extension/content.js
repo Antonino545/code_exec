@@ -58,8 +58,9 @@
     document.querySelectorAll(".ce-bridge-project").forEach((indicator) => {
       const offline = !projectStatus.root && !projectStatus.checking;
       indicator.hidden = !offline;
-      indicator.textContent = offline ? "Server not connected" : "";
-      indicator.title = offline ? "Run code-exec serve in your project. " + projectStatus.error : "";
+      const noProject = projectStatus.error.startsWith("No project selected");
+      indicator.textContent = offline ? (noProject ? "No project selected" : "Server not connected") : "";
+      indicator.title = !offline ? "" : noProject ? projectStatus.error : "Run code-exec serve in your project. " + projectStatus.error;
     });
   }
 
@@ -75,6 +76,9 @@
       });
       const data = await response.json();
       if (!response.ok) throw new Error(data.error || "HTTP " + response.status);
+      if (data && data.root === "") {
+        throw new Error("No project selected. Click Select Project in the extension popup.");
+      }
       if (!data || typeof data.root !== "string" || !data.root.trim()) {
         throw new Error("The server did not report a project folder.");
       }

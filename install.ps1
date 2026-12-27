@@ -67,3 +67,11 @@ if ($pathList -notcontains $binDir) {
 }
 
 Write-Host "`nInstallation successful! Restart PowerShell or run: code-exec --help" -ForegroundColor Cyan
+
+# 5. Offer the guided setup page (extension, start at login, token)
+if ([Environment]::UserInteractive) {
+    $answer = Read-Host "Open the setup page for the browser extension? [Y/n]"
+    if ($answer -eq "" -or $answer -match "^[yY]") {
+        & $pyExe (Join-Path $installDir "code_exec.py") setup
+    }
+}

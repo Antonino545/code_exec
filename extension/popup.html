@@ -15,6 +15,29 @@
     </div>
   </header>
 
+  <section class="ce-popup-card" aria-labelledby="ce-project-title">
+    <h2 class="ce-popup-section-title" id="ce-project-title">Project</h2>
+    <p class="ce-project-name" id="project-name">No project selected</p>
+    <p class="ce-help ce-project-path" id="project-path"></p>
+    <div class="ce-field" id="recent-field" hidden>
+      <label for="recent">Switch to</label>
+      <select id="recent"></select>
+    </div>
+    <button class="ce-save" id="select-project" type="button" disabled>Select Project</button>
+    <p class="ce-help" id="project-message" role="status" aria-live="polite"></p>
+  </section>
+
+  <section class="ce-popup-card" aria-labelledby="ce-history-title">
+    <div class="ce-history-head">
+      <h2 class="ce-popup-section-title" id="ce-history-title">Recent runs</h2>
+      <button class="ce-history-clear" id="clear-history" type="button" hidden>Clear</button>
+    </div>
+    <ol class="ce-history" id="history"></ol>
+    <p class="ce-help" id="history-empty">Plans you apply will appear here. They are saved only in this browser.</p>
+  </section>
+
+  <details class="ce-settings" id="settings">
+    <summary>Settings</summary>
   <section class="ce-popup-card" aria-labelledby="ce-settings-title">
     <h2 class="ce-popup-section-title" id="ce-settings-title">Preferences</h2>
     <div class="ce-toggle-row">
@@ -50,22 +73,13 @@
       <label for="token">Token</label>
       <input type="password" id="token" autocomplete="off" spellcheck="false">
     </div>
-    <p class="ce-help">Shown in the terminal by <code>code-exec serve</code>.</p>
+    <p class="ce-help">Shown by <code>code-exec autostart install</code> or <code>code-exec serve</code>.</p>
     <button class="ce-save" id="save" type="button">Save and check</button>
     <div class="ce-status" id="status" role="status" aria-live="polite">
       <span id="status-message"></span>
-      <span class="ce-status-root" id="server-root"></span>
     </div>
   </section>
-
-  <section class="ce-popup-card" aria-labelledby="ce-history-title">
-    <div class="ce-history-head">
-      <h2 class="ce-popup-section-title" id="ce-history-title">Recent runs</h2>
-      <button class="ce-history-clear" id="clear-history" type="button" hidden>Clear</button>
-    </div>
-    <ol class="ce-history" id="history"></ol>
-    <p class="ce-help" id="history-empty">Plans you apply will appear here. They are saved only in this browser.</p>
-  </section>
+  </details>
 
   <script src="run-history.js"></script>
   <script src="popup.js"></script>

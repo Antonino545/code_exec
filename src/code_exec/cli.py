@@ -26,6 +26,22 @@ import os
 import sys
 from pathlib import Path
 
+
+def _attach_hidden_console() -> None:
+    """Started at login on Windows by pythonw, there is no console and nowhere to print."""
+    import ctypes
+
+    # Without a console every git or RUN command would flash its own window.
+    if ctypes.windll.kernel32.AllocConsole():
+        ctypes.windll.user32.ShowWindow(ctypes.windll.kernel32.GetConsoleWindow(), 0)
+    folder = Path(os.environ.get("CODE_EXEC_CONFIG_DIR") or Path.home() / ".config" / "code_exec")
+    folder.mkdir(parents=True, exist_ok=True)
+    sys.stdout = sys.stderr = open(folder / "serve.log", "w", encoding="utf-8", buffering=1)
+
+
+if sys.platform == "win32" and sys.stdout is None:
+    _attach_hidden_console()
+
 from code_exec._version import __version__
 from code_exec.ui.terminal import ui
 from code_exec.runtime.policy import assess
@@ -75,6 +91,32 @@ from code_exec.runtime.execution import (  # noqa: F401 (re-export)
     _get_error_guidance,
     _error_history,
 )
+
+
+def _autostart(verb: str, port: int) -> int:
+    from code_exec.core.settings import bridge_token
+    from code_exec.runtime import autostart
+
+    try:
+        if verb == "install":
+            path = autostart.install(port)
+            print(f"code-exec serve now starts when you log in ({path}).")
+            token = bridge_token()
+            print(f"Extension token (paste it into the popup once): {token}")
+            try:
+                set_clipboard(token)
+                print("The token is already copied: paste it into the popup under Settings.")
+            except Exception:
+                pass  # No clipboard tool: the token is printed above.
+        elif verb == "uninstall":
+            print("Automatic start removed." if autostart.uninstall() else "Automatic start was not installed.")
+        elif verb == "status":
+            print(f"Automatic start: {autostart.status()}")
+        else:
+            return fail("Use: code-exec autostart install | uninstall | status")
+    except (autostart.AutostartError, OSError) as exc:
+        return fail(str(exc))
+    return 0
 
 
 def _undo(assume_yes: bool) -> int:
@@ -179,6 +221,7 @@ def _main_impl(argv=None) -> int:
                         help="Port for 'code-exec serve' local bridge (default: 8765)")
     parser.add_argument("--root", dest="extra_roots", action="append", default=[],
                         help="Additional project root(s) to serve (repeatable)")
+    parser.add_argument("--background", action="store_true", help=argparse.SUPPRESS)
     args = parser.parse_args(argv)
 
     if args.version:
@@ -227,7 +270,13 @@ def _main_impl(argv=None) -> int:
     elif args.action == "serve":
         from code_exec.runtime.serve import serve
         extra_roots = [Path(p) for p in args.extra_roots]
-        return serve(root=ROOT, port=args.port, timeout=args.timeout, roots=extra_roots)
+        return serve(root=ROOT, port=args.port, timeout=args.timeout, roots=extra_roots,
+                     background=args.background)
+    elif args.action == "setup":
+        from code_exec.runtime.setup_page import run as run_setup
+        return run_setup(args.port)
+    elif args.action == "autostart":
+        return _autostart(args.subarg or "status", args.port)
     elif args.action in {"commit-prompt", "docommit", "commit"}:
         args.commit_prompt = True
         args.action = None
