@@ -57,7 +57,7 @@
 
 /* The logo is the mascot's face: it winks now and then, unless the server is off. */
 .ce-logo-eye {
-  transform-origin: 5.8px 8px;
+  transform-origin: 10px 7px;
   animation: ce-wink 5s ease-in-out infinite;
 }
 

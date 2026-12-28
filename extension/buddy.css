@@ -1,5 +1,5 @@
 /* The mascot drawn by buddy.js, sitting on the edge of Gemini's message box.
-   It never gets in the way of a click. */
+   Only its body takes the mouse, to be stroked and clicked: it is above the box, never over it. */
 .ce-buddy-seat {
   position: fixed;
   z-index: 10;
@@ -7,7 +7,11 @@
   pointer-events: none;
 }
 
+/* Its color. The logo (ui-common.js) and icons/ use the first one too. */
 .ce-buddy {
+  --ce-buddy-color: #0f9d8a;
+  --ce-buddy-dark: #0b6a5e;
+  --ce-buddy-light: #6fd6c6;
   width: 108px;
   height: 90px;
   overflow: visible;
@@ -15,11 +19,11 @@
 
 .ce-buddy * { transform-box: fill-box; }
 
-.ce-buddy-tile { fill: #1a6ff0; transition: fill 0.4s; }
+.ce-buddy-tile { fill: var(--ce-buddy-color); transition: fill 0.4s; }
 .ce-buddy-screen { fill: #fff; transition: fill 0.4s; }
 .ce-buddy-hand,
-.ce-buddy-shoe { fill: #124eb0; }
-.ce-buddy-pupil { fill: #1a6ff0; }
+.ce-buddy-shoe { fill: var(--ce-buddy-dark); }
+.ce-buddy-pupil { fill: var(--ce-buddy-color); }
 .ce-buddy-lid { fill: #3c4657; }
 .ce-buddy-base { fill: #596579; }
 
@@ -28,29 +32,35 @@
 .ce-buddy-shine,
 .ce-buddy-lid-mark {
   fill: none;
-  stroke: #1a6ff0;
+  stroke: var(--ce-buddy-color);
   stroke-width: 4;
   stroke-linecap: butt;
   stroke-linejoin: miter;
 }
 
-.ce-buddy-limb { stroke: #124eb0; stroke-width: 4.5; }
+.ce-buddy-limb { stroke: var(--ce-buddy-dark); stroke-width: 4.5; }
 .ce-buddy-shine { stroke: #fff; stroke-width: 2; opacity: 0.45; }
-.ce-buddy-lid-mark { stroke: #8ab4f8; stroke-width: 2; }
+.ce-buddy-lid-mark { stroke: var(--ce-buddy-light); stroke-width: 5; }
 
 .ce-buddy text {
-  fill: #1a6ff0;
+  fill: var(--ce-buddy-color);
   font: 600 12px ui-monospace, Menlo, Consolas, monospace;
   opacity: 0;
 }
 
-.dark-theme .ce-buddy text { fill: #8ab4f8; }
+.dark-theme .ce-buddy text { fill: var(--ce-buddy-light); }
+
+.ce-buddy-body { pointer-events: auto; cursor: pointer; }
+
+/* The face turns to the pointer. */
+.ce-buddy-face { transform: translate(var(--look-x, 0), var(--look-y, 0)); }
 
 /* One face at a time; props come out only when they are needed. */
 .ce-buddy-face,
 .ce-buddy-prop { opacity: 0; }
 
-.ce-buddy[data-face="prompt"] .ce-buddy-prompt,
+.ce-buddy[data-face="calm"] .ce-buddy-calm,
+.ce-buddy[data-face="peek"] .ce-buddy-peek,
 .ce-buddy[data-face="happy"] .ce-buddy-happy,
 .ce-buddy[data-face="focus"] .ce-buddy-focus,
 .ce-buddy[data-face="wide"] .ce-buddy-wide,
@@ -58,13 +68,15 @@
 .ce-buddy[data-face="yawning"] .ce-buddy-yawning,
 .ce-buddy[data-face="sleep"] .ce-buddy-sleep { opacity: 1; }
 
-.ce-buddy-c1 { fill: #1a6ff0; }
+.ce-buddy-c1 { fill: var(--ce-buddy-color); }
 .ce-buddy-c2 { fill: #f9ab00; }
 .ce-buddy-c3 { fill: #1e8e3e; }
 .ce-buddy-c4 { fill: #d93025; }
 .ce-buddy-mug { fill: #f9ab00; }
+.ce-buddy-hearts { fill: #f0567a; }
+.ce-buddy-blush { fill: #f7a1b5; }
 .ce-buddy-smoke { fill: #8a94a6; }
-.ce-buddy-plane { fill: #8ab4f8; stroke: #124eb0; stroke-width: 1.5; stroke-linejoin: miter; }
+.ce-buddy-plane { fill: var(--ce-buddy-light); stroke: var(--ce-buddy-dark); stroke-width: 1.5; stroke-linejoin: miter; }
 .ce-buddy-mug-handle,
 .ce-buddy-steam,
 .ce-buddy-rays { fill: none; stroke: #f9ab00; stroke-width: 2.5; }
@@ -124,7 +136,7 @@
 .ce-buddy[data-act="yawn"] .ce-buddy-arm-left { animation: ce-buddy-raise-left 2.8s steps(4) 1; }
 
 .ce-buddy[data-act="idea"] .ce-buddy-bulb { opacity: 1; animation: ce-buddy-pop 0.3s steps(3) 1; }
-.ce-buddy[data-act="idea"] .ce-buddy-rays { animation: ce-buddy-cursor 0.4s step-end infinite; }
+.ce-buddy[data-act="idea"] .ce-buddy-rays { animation: ce-buddy-flicker 0.4s step-end infinite; }
 
 /* The user is typing: it reads along. */
 .ce-buddy[data-act="watch"] .ce-buddy-pupil { transform: translate(-5px, 6px); }
@@ -144,11 +156,30 @@
 .ce-buddy[data-act="oops"] .ce-buddy-smoke rect { opacity: 0; animation: ce-buddy-float 1.5s steps(3) 2; }
 .ce-buddy[data-act="oops"] .ce-buddy-smoke rect:nth-child(2) { animation-delay: 0.3s; }
 
+/* The mouse: a wave, a stroke, a click, too many clicks, a click while it sleeps. */
+.ce-buddy[data-act="hello"] .ce-buddy-arm-right { animation: ce-buddy-wave 0.6s steps(3) 2; }
+
+.ce-buddy[data-act="pet"] :is(.ce-buddy-blush, .ce-buddy-hearts) { opacity: 1; }
+.ce-buddy[data-act="pet"] .ce-buddy-body { animation: ce-buddy-snuggle 0.8s steps(3) infinite; }
+.ce-buddy[data-act="pet"] .ce-buddy-hearts path { opacity: 0; animation: ce-buddy-float 1.2s steps(5) infinite; }
+.ce-buddy[data-act="pet"] .ce-buddy-hearts path:nth-child(2) { animation-delay: 0.4s; }
+.ce-buddy[data-act="pet"] .ce-buddy-hearts path:nth-child(3) { animation-delay: 0.8s; }
+
+.ce-buddy[data-act="poke"] .ce-buddy-figure { transform-origin: 50% 100%; animation: ce-buddy-boing 0.6s steps(3) 1; }
+.ce-buddy[data-act="poke"] .ce-buddy-hearts { opacity: 1; }
+.ce-buddy[data-act="poke"] .ce-buddy-hearts path { opacity: 0; }
+.ce-buddy[data-act="poke"] .ce-buddy-hearts path:nth-child(2) { animation: ce-buddy-float 0.9s steps(5) 1; }
+
+.ce-buddy[data-act="spin"] .ce-buddy-figure { transform-origin: 50% 50%; animation: ce-buddy-spin 2.6s steps(5) 1; }
+
+.ce-buddy[data-act="stir"] .ce-buddy-body { animation: ce-buddy-shake 0.3s steps(2) 2; }
+
 /* A plan waits for an answer: it asks for attention. */
 .ce-buddy[data-mood="ask"] .ce-buddy-question { opacity: 1; font-size: 22px; animation: ce-buddy-nudge 0.8s steps(3) infinite; }
 .ce-buddy[data-mood="ask"] .ce-buddy-arm-right { animation: ce-buddy-wave 0.6s steps(3) infinite; }
 
-.ce-buddy[data-mood="pending"] .ce-buddy-cursor { animation: ce-buddy-cursor 0.9s step-end infinite; }
+/* Checking: it looks around. */
+.ce-buddy[data-mood="pending"] .ce-buddy-pupil { animation: ce-buddy-look 3.2s step-end infinite; }
 
 /* Writing: laptop out, eyes on the lines, code flying off. */
 .ce-buddy:is([data-mood="write"], [data-mood="work"]) .ce-buddy-laptop { opacity: 1; transform: none; }
@@ -164,6 +195,7 @@
 .ce-buddy[data-mood="error"] .ce-buddy-tile { fill: #7d8797; }
 .ce-buddy[data-mood="error"] .ce-buddy-screen { fill: #2b3444; }
 .ce-buddy[data-mood="error"] .ce-buddy-ink { stroke: #9fb0c8; }
+.ce-buddy[data-mood="error"] .ce-buddy-pupil { fill: #9fb0c8; }
 .ce-buddy[data-mood="error"] :is(.ce-buddy-hand, .ce-buddy-shoe) { fill: #596579; }
 .ce-buddy[data-mood="error"] .ce-buddy-limb { stroke: #596579; }
 .ce-buddy[data-mood="error"] .ce-buddy-leg { animation: none; }
@@ -222,9 +254,22 @@
   100% { opacity: 0; transform: translate(var(--x), 30px) rotate(360deg); }
 }
 @keyframes ce-buddy-shake { 0%, 100% { transform: translateX(-3px); } 50% { transform: translateX(3px); } }
+@keyframes ce-buddy-snuggle { 0%, 100% { transform: rotate(-4deg); } 50% { transform: rotate(4deg); } }
+@keyframes ce-buddy-boing {
+  0%, 100% { transform: none; }
+  25% { transform: scale(1.1, 0.84); }
+  60% { transform: translateY(-14px) scale(0.96, 1.05); }
+}
+@keyframes ce-buddy-spin {
+  0% { transform: none; }
+  40% { transform: rotate(720deg); }
+  55%, 85% { transform: rotate(712deg); }
+  70% { transform: rotate(728deg); }
+  100% { transform: rotate(720deg); }
+}
 @keyframes ce-buddy-nudge { 0%, 100% { transform: none; } 50% { transform: translateY(-6px); } }
 @keyframes ce-buddy-blink { 0%, 90%, 100% { transform: none; } 95% { transform: scaleY(0.1); } }
-@keyframes ce-buddy-cursor { 50% { opacity: 0; } }
+@keyframes ce-buddy-flicker { 50% { opacity: 0; } }
 @keyframes ce-buddy-read { 0%, 100% { transform: translate(-3px, 2px); } 80% { transform: translate(3px, 2px); } }
 @keyframes ce-buddy-type { 50% { transform: translateY(-3.5px); } }
 @keyframes ce-buddy-float {

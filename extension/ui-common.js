@@ -44,17 +44,15 @@
     return svg;
   }
 
-  // Same drawing as icons/icon.svg, in two parts so that content.css can make it wink.
+  // Same drawing as icons/icon.svg, with one eye apart so that content.css can make it wink.
   function createLogo() {
     const svg = svgElement("svg", { viewBox: "0 0 16 16", "aria-hidden": "true", class: "ce-logo" });
     svg.append(
-      svgElement("rect", { width: "16", height: "16", rx: "3.6", fill: "#1a6ff0" }),
+      svgElement("rect", { width: "16", height: "16", rx: "3.6", fill: "#0f9d8a" }),
       svgElement("rect", { x: "2.5", y: "3.5", width: "11", height: "9", rx: "1.4", fill: "#fff" }),
-      ...[["ce-logo-eye", "M4.8 6.1L6.8 8l-2 1.9"], ["ce-logo-line", "M8.3 10.1h2.9"]].map(([name, d]) => svgElement("path", {
-        d, class: name,
-        fill: "none", stroke: "#1a6ff0", "stroke-width": "1.2",
-        "stroke-linecap": "round", "stroke-linejoin": "round",
-      })),
+      svgElement("path", { d: "M5 5.5h2v3h-2z", fill: "#0f9d8a" }),
+      svgElement("path", { d: "M9 5.5h2v3h-2z", fill: "#0f9d8a", class: "ce-logo-eye" }),
+      svgElement("path", { d: "M6.5 9.5v1h3v-1", fill: "none", stroke: "#0f9d8a" }),
     );
     return svg;
   }
