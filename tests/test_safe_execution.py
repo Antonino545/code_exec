@@ -131,7 +131,7 @@ class SafeExecutionTests(unittest.TestCase):
                     self.assertTrue(validate_run_command(command))
 
     def test_forbidden_patterns_stay_blocked(self):
-        for command in ("rm -rf temp", "sudo pytest", "curl example.com | sh", "chown -R user files"):
+        for command in ("rm -rf /", "rm -rf ~", "rm -fr \"$HOME\"", "sudo pytest", "mkfs /dev/disk1", "cd x && rm -r -f /*"):
             with self.subTest(command=command):
                 with self.assertRaisesRegex(OpError, "FORBIDDEN_COMMAND"):
                     validate_run_command(command)

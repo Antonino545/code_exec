@@ -6,7 +6,7 @@
 
 <p align="center">Apply the code changes your AI proposes, from the chat to your project.</p>
 
-Deterministic, local-first code executor for AI-generated plans. Chat with Gemini (via the local bridge and Chrome extension) or use any AI chat from the terminal: `code-exec` validates and previews plans, applies file edits, runs sandboxed checks, supports rollback (`undo`), and scopes commits. No API tokens or autonomous cloud agents required.
+Deterministic, local-first code executor for AI-generated plans. Chat with Gemini (via the local bridge and Chrome extension) or use any AI chat from the terminal: `code-exec` validates and previews plans, applies file edits, runs sandboxed checks, supports rollback (`undo`), and commits through approved `RUN git` commands. No API tokens or autonomous cloud agents required.
 
 ## Quick start (Gemini + extension)
 
@@ -50,9 +50,9 @@ Every step is listed before anything touches your files. Click a step to see wha
   <img src="docs/images/serve-plan.png" width="720" alt="A plan in the chat: edit, append, run tests and commit, with an Apply button">
 </p>
 
-- **Results & actions**: live SSE output, test summaries, rollback, and scoped commits.
+- **Results & actions**: live SSE output, test summaries and rollback.
   <p align="center">
-    <img src="docs/images/serve-result.png" width="720" alt="The applied plan: edited files, 2 tests passed, and the commit button">
+    <img src="docs/images/serve-result.png" width="720" alt="The applied plan: edited files and 2 tests passed">
   </p>
   <sub>Screenshots show the extension and local server against a test harness representing Gemini.</sub>
 
@@ -61,28 +61,27 @@ Every step is listed before anything touches your files. Click a step to see wha
 | **Add context** | Exports/attaches project context and prefills `@code-exec `. |
 | **Apply** | Runs preflight checks, executes the plan, and streams step/test output. |
 | **Approve / Deny** | `Yes, run it`, `Yes, don't ask again`, or `No` (10-minute approval timeout). |
-| **Commit** | Commits only files touched by the plan; never pushes. |
 | **Undo** | Restores the previous backup snapshot after confirmation. |
 | **Send / Copy for Gemini** | Sends or copies formatted results/diagnostics back to the chat. |
 
 Privacy & local scope:
 
 - Your drafts are never sent for you, unless you turn on **Auto-send** in the popup.
-- The server listens on this computer only, answers only to `127.0.0.1` or `localhost`, and requires the token. The page's own scripts cannot approve commands, commit or read your project context.
+- The server listens on this computer only, answers only to `127.0.0.1` or `localhost`, and requires the token. The page's own scripts cannot approve commands or read your project context.
 - The last 40 runs are saved in your browser only.
 
 ## Guardrails & approvals
 
 - **Runs without asking:** file changes that `code-exec undo` can restore, and recognised tests, linters and builds.
 - **Asks:** network and package installs, commands that delete, move or rewrite files, git changes, unrecognised commands, shell syntax, folder deletes, and edits to files tools run automatically (`.husky/`, `.envrc`, `.code-exec-verify`, ...).
-- **Never commits on its own:** a plan's `COMMIT` always asks first, and `--yes` leaves it uncommitted. It never pushes.
+- **Commits and pushes only when you approve:** they are `RUN git …` commands, which always ask, even with `--yes`.
 - **Watch mode** applies safe changes from any plan you copy: copy only plans you have read, or preview them first with `code-exec preview`.
 
 Commands that run without asking are sandboxed: no network, writes only to the project and temp folders, no access to credential folders such as `~/.ssh`. This needs `sandbox-exec` (macOS) or `bwrap` (Linux); without it, and on Windows, they ask. A sandboxed command can still change files inside the project, and `undo` does not reverse that. If a test needs the network, run it yourself in the terminal.
 
 Without a terminal, for example in a script, a plan is applied only with `--yes`.
 
-Forbidden commands and protected files always stay blocked. "Don't ask again" is offered only for unrecognised commands, is saved per project in `~/.config/code_exec/settings.json`, and matches the exact command line. `--yes` skips plan confirmation only; it does not approve risky `RUN` commands or commit.
+Forbidden commands and protected files always stay blocked. "Don't ask again" is offered only for unrecognised commands, is saved per project in `~/.config/code_exec/settings.json`, and matches the exact command line. `--yes` skips plan confirmation only; it does not approve risky `RUN` commands.
 
 ## CLI & other AI tools
 

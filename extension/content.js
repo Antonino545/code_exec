@@ -103,6 +103,12 @@
     }
   }
 
+  // After the extension is reloaded, tabs that were already open keep the old script, which
+  // can no longer reach storage. That is expected until the page is reloaded.
+  function warnUnlessReloaded(what, error) {
+    if (!/Extension context invalidated/i.test(String(error))) console.warn("code-exec: " + what, error);
+  }
+
   function isCodeExecBlock(pre) {
     const code = pre.querySelector("code");
     if (!code) return false;
@@ -234,11 +240,7 @@
       globalThis.CodeExecHistory.saveRun({
         id: plan.key + "@" + startedAt, key: plan.key, title: plan.title, at: startedAt, mode, state,
         root: targetRoot, path: window.location.pathname, items, diff, message, error, payload,
-      }).catch((error) => {
-        if (!/Extension context invalidated/i.test(String(error))) {
-          console.warn("code-exec: could not save this run.", error);
-        }
-      });
+      }).catch((error) => warnUnlessReloaded("could not save this run.", error));
     };
     let rawOutput = ""; // The complete text, for Copy and Send.
     let renderTimer = null;
@@ -893,7 +895,7 @@
       if (draftFolder.sent) {
         chatFolders[id] = draftFolder.root;
         globalThis.CodeExecHistory.saveChatFolder(id, draftFolder.root)
-          .catch((error) => console.warn("code-exec: could not save this chat's folder.", error));
+          .catch((error) => warnUnlessReloaded("could not save this chat's folder.", error));
       }
       draftFolder = null;
     }
@@ -922,7 +924,7 @@
     if (id) {
       chatFolders[id] = root;
       globalThis.CodeExecHistory.saveChatFolder(id, root)
-        .catch((error) => console.warn("code-exec: could not save this chat's folder.", error));
+        .catch((error) => warnUnlessReloaded("could not save this chat's folder.", error));
     } else {
       // A new chat keeps waiting for its id, unless the message is already sent.
       draftFolder = { root, sent: Boolean(draftFolder?.sent || document.querySelector("user-query")) };

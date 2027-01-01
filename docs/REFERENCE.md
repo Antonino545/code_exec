@@ -14,7 +14,7 @@ Details moved out of the [README](../README.md).
 - **Multi-Tier Intelligent Matcher**: 8-tier engine supporting whitespace/indentation tolerance, JSX normalization, token-aware structural matching for Python and JS/TS, fuzzy similarity matching, and boundary anchors that locate long blocks before checking every line.
 - **Pattern-Based File Management**: Glob and regex pattern matching support for `MOVE` and `COPY` operations (e.g., `MOVE test* -> tests` or `MOVE regex:^temp_.* -> /tmp`).
 - **Ambiguous Match Diagnostics**: Reports exact line numbers and candidate ranges when a search block matches multiple times, allowing immediate anchor refinement.
-- **Scoped Git Commits**: After you confirm a plan's `COMMIT`, stages and commits *only* the specific files modified by the plan, leaving other untracked or modified files in your repo untouched.
+- **Git through `RUN`**: Commits and pushes are `RUN git …` commands that you approve.
 
 ## Terminal usage
 
@@ -98,7 +98,7 @@ cat plan.txt | code-exec --file - --yes
 
 ## Supported Plan Commands
 
-The AI can analyze and explain its reasoning in plain text outside the code block. Inside the code block, list the operations followed by an optional `COMMIT`:
+The AI can analyze and explain its reasoning in plain text outside the code block. Inside the code block, list the operations:
 
 | Command | Syntax | Description |
 | :--- | :--- | :--- |
@@ -118,7 +118,6 @@ The AI can analyze and explain its reasoning in plain text outside the code bloc
 | `REPLACE_SYMBOL` | `REPLACE_SYMBOL path:Symbol <<< ... >>>` | Replaces a whole function, method or class by name (Python, JS/TS, Java, C/C++/C#, Go, Rust, Swift, Kotlin, PHP, Scala, Dart, Ruby, and functions inside the `<script>` blocks of HTML, Vue and Svelte). Refuses when the name is ambiguous or its end is unclear. |
 | `FETCH` | `FETCH path[:start-end]` | Loads requested file or line range to clipboard for lazy context. |
 | `RUN` | `RUN shell command` | Runs a whitelisted or user-approved sandboxed command. |
-| `COMMIT` | `COMMIT message` | Scoped commit staging only modified files. |
 
 > **Note on Block Delimiters**: `<<<` can be placed either on its own line or inline immediately after the instruction/keyword (e.g. `CREATE path <<<`).
 
@@ -145,14 +144,14 @@ Line numbers copied into SEARCH/REPLACE (`19 | code`) are removed when the block
 
 - **Runs without asking:** file changes that `code-exec undo` can restore, and recognised tests, linters and builds.
 - **Asks:** network and package installs, commands that delete, move or rewrite files, git changes, unrecognised commands, shell syntax, folder deletes, and edits to files tools run automatically (`.husky/`, `.envrc`, `.code-exec-verify`, ...).
-- **Never commits on its own:** a plan's `COMMIT` always asks first, and `--yes` leaves it uncommitted. It never pushes.
+- **Commits and pushes only when you approve:** they are `RUN git …` commands, which always ask, even with `--yes`.
 - **Watch mode** applies safe changes from any plan you copy: copy only plans you have read, or preview them first with `code-exec preview`.
 
 Commands that run without asking are sandboxed: no network, writes only to the project and temp folders, no access to credential folders such as `~/.ssh`. This needs `sandbox-exec` (macOS) or `bwrap` (Linux); without it, and on Windows, they ask. A sandboxed command can still change files inside the project, and `undo` does not reverse that. If a test needs the network, run it yourself in the terminal.
 
 Without a terminal, for example in a script, a plan is applied only with `--yes`.
 
-Forbidden commands and protected files always stay blocked. "Don't ask again" is offered only for unrecognised commands, is saved per project in `~/.config/code_exec/settings.json`, and matches the exact command line. `--yes` skips plan confirmation only; it does not approve risky `RUN` commands or commit.
+Forbidden commands and protected files always stay blocked. "Don't ask again" is offered only for unrecognised commands, is saved per project in `~/.config/code_exec/settings.json`, and matches the exact command line. `--yes` skips plan confirmation only; it does not approve risky `RUN` commands.
 
 
 `code-exec` incorporates multi-layered execution safeguards:
@@ -176,7 +175,7 @@ Forbidden commands and protected files always stay blocked. "Don't ask again" is
    - An edit is refused if the new code stands in for lines with `... existing code ...`, would repeat the lines that follow it, or turns a Python file that parsed into one that does not.
 
 6. **Failure Recovery**:
-   - File-operation errors trigger rollback. RUN or verification failure retains earlier changes and prevents the plan's commit. Failed RUNs save recovery manifests, including for CREATE-only plans.
+   - File-operation errors trigger rollback. RUN or verification failure retains earlier changes and skips the commands after it. Failed RUNs save recovery manifests, including for CREATE-only plans.
    - `code-exec undo` lists the affected files and asks `[y/N]` first (`--yes` skips the question). It restores journaled file operations, not command side effects. Partial undo retains backups and records completed steps so a retry does not repeat them. If progress could not be recorded safely, undo stops for manual inspection.
    - Clipboard diagnostics state whether no changes were applied, rollback completed, changes remain, or rollback was incomplete. Rebuild the full intended plan after complete rollback; fetch current content and resume unfinished work when changes remain. Recover an incomplete rollback before another executable plan.
    - If recovery information cannot be saved, the tool returns failure, retains available backup data, and reports that undo availability is unconfirmed.
