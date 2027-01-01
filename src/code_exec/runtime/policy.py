@@ -149,6 +149,25 @@ def classify_command(command: str) -> tuple[str, str]:
     return REMEMBER, "not a recognised tool"
 
 
+def validate_ssh_operation(
+    op: Operation,
+    allowed_hosts: frozenset[str] | set[str] | tuple[str, ...] = (),
+) -> tuple[str, str, bool]:
+    """Validate an explicit SSH operation and return (host, command, elevated)."""
+    if len(op.args) < 3:
+        raise ValueError("SSH operation requires (host, elevated, command)")
+    host = str(op.args[0]).strip()
+    elevated = bool(op.args[1])
+    command = str(op.args[2]).strip()
+    if not host or not command:
+        raise ValueError("SSH operation requires non-empty host and command")
+    if host.startswith("-"):
+        raise ValueError("SSH host cannot start with '-'")
+    if allowed_hosts and host not in allowed_hosts:
+        raise ValueError(f"SSH host '{host}' is not in the allowed hosts list")
+    return host, command, elevated
+
+
 def file_risk(op: Operation, root: Path) -> str:
     """Why this file operation needs approval, or '' when it is safe to undo."""
     if op.command in {"RUN", "COMMIT", "FETCH"} or not op.args:
@@ -185,9 +204,17 @@ def assess(
     root: Path,
     remembered: frozenset[str] = frozenset(),
     sandbox_ok: bool = True,
+    allowed_ssh_hosts: frozenset[str] | set[str] | tuple[str, ...] = (),
 ) -> Assessment:
     result = Assessment()
     for op in operations:
+        if op.command == "SSH":
+            host, command, elevated = validate_ssh_operation(op, allowed_ssh_hosts)
+            label = f"SSH {host} --sudo -- {command}" if elevated else f"SSH {host} -- {command}"
+            reason = "elevated remote command (sudo; never remembered)" if elevated else "remote SSH command (never remembered)"
+            result.asks.append((label, reason))
+            result.commands.append(command)
+            continue
         if op.command != "RUN":
             reason = file_risk(op, root)
             if reason:

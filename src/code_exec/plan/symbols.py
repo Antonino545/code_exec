@@ -20,7 +20,11 @@ _BRACE = _JS + (
     ".swift", ".kt", ".kts", ".php", ".scala", ".dart",
 )
 _KEYWORD_ONLY = (".go", ".rs", ".swift", ".kt", ".kts", ".scala", ".php")
-SUPPORTED = (".py", ".pyi", ".rb") + _BRACE
+_MARKUP = (".html", ".htm", ".vue", ".svelte")  # only what is inside their <script> blocks
+SUPPORTED = (".py", ".pyi", ".rb") + _BRACE + _MARKUP
+# A comment comes first in the pattern, so a `<script>` written inside one is not read.
+_SCRIPT = re.compile(r"<!--.*?-->|<script\b([^>]*)>(.*?)</script\s*>", re.DOTALL | re.IGNORECASE)
+_SCRIPT_TYPE = re.compile(r"""\btype\s*=\s*["']?([^"'\s>]+)""", re.IGNORECASE)
 
 _CONTAINER = r"(?:class|struct|interface|enum|trait|protocol|object|namespace|module|record|extension|impl|union|mod)"
 _KEYWORD = rf"(?:function\*?|fun|func|fn|def|type|{_CONTAINER[3:-1]})"
@@ -258,6 +262,27 @@ def _find_brace(content: str, suffix: str, name: str) -> list[Symbol] | None:
     return found
 
 
+def _find_markup(content: str, name: str) -> list[Symbol] | None:
+    found = []
+    for m in _SCRIPT.finditer(content):
+        if m[2] is None:
+            continue
+        kind = _SCRIPT_TYPE.search(m[1])
+        if kind and not re.search(r"javascript|typescript|ecmascript|^module$|babel", kind[1], re.IGNORECASE):
+            continue  # JSON data or an HTML template, not code
+        inside = _find_brace(m[2], ".ts", name)
+        if inside is None:
+            return None
+        offset = content.count("\n", 0, m.start(2))
+        lines = m[2].split("\n")
+        for s in inside:
+            # Lines shared with a tag cannot be replaced without losing the tag.
+            if s.start == 0 or (s.end == len(lines) - 1 and lines[-1].strip()):
+                continue
+            found.append(Symbol(s.start + offset, s.decl + offset, s.end + offset, s.name))
+    return found
+
+
 # --------------------------------------------------------------------------- #
 # Python and Ruby
 # --------------------------------------------------------------------------- #
@@ -325,6 +350,8 @@ def find_symbols(path: str, content: str, symbol: str) -> list[Symbol] | None:
         found = _find_python(content, parts[-1])
     elif suffix == ".rb":
         found = _find_ruby(content, parts[-1])
+    elif suffix in _MARKUP:
+        found = _find_markup(content, parts[-1])
     else:
         found = _find_brace(content, suffix, parts[-1])
     if found is None:
@@ -365,9 +392,11 @@ def replace_symbol(path: str, content: str, symbol: str, code: str) -> tuple[str
     name = target.name.split(".")[-1]
     # The new code is read on its own, so it must be one complete declaration of the same name.
     body = "\n".join(new)
-    own = find_symbols(path, textwrap.dedent(body), name)
+    # In a markup file the new code is script, without the tags around it.
+    code_path, code_suffix = ("new.ts", ".ts") if suffix in _MARKUP else (path, suffix)
+    own = find_symbols(code_path, textwrap.dedent(body), name)
     head = next((i for i, ln in enumerate(new) if ln.strip() and not ln.lstrip().startswith(("#", "//", "/*", "*"))), 0)
-    if not own or own[0].start > head or (suffix not in (".py", ".pyi", ".rb") and _brace_pairs(_mask(body, suffix)) is None):
+    if not own or own[0].start > head or (code_suffix not in (".py", ".pyi", ".rb") and _brace_pairs(_mask(body, code_suffix)) is None):
         raise OpError(
             f"ERR|SYMBOL_MISMATCH|{path} - the new code must be the complete declaration of {name!r}, "
             "with the same name and nothing before it; use EDIT to rename or move it"

@@ -143,6 +143,7 @@ def apply_plan(operations: list[Operation], timeout: int, no_commit: bool = Fals
         emit_event("step", text="No file changes in this plan, only a commit")
     modified_paths: list[str] = []
     run_outputs: list[tuple[str, str]] = []
+    ssh_runs: list[dict] = []
 
     def _loc(op: Operation) -> str:
         return f" [plan line {op.source_line}]" if op.source_line else ""
@@ -154,7 +155,18 @@ def apply_plan(operations: list[Operation], timeout: int, no_commit: bool = Fals
                 continue
             step += 1
             try:
-                if op.command == "RUN":
+                if op.command == "SSH":
+                    from code_exec.runtime.policy import validate_ssh_operation
+                    from code_exec.core.settings import allowed_ssh_hosts
+
+                    host, ssh_cmd, elevated = validate_ssh_operation(op, allowed_ssh_hosts(_project_root()))
+                    if dry_run:
+                        message = f"Dry-run SSH {'--sudo ' if elevated else ''}{host} -- {ssh_cmd}"
+                    else:
+                        record = fs.run_ssh(host, ssh_cmd, elevated=elevated)
+                        ssh_runs.append(record)
+                        message = f"SSH {'sudo ' if elevated else ''}{host} (exit 0; not undoable)"
+                elif op.command == "RUN":
                     check_python_syntax(fs)
                     buf = io.StringIO()
                     orig_stdout = sys.stdout
@@ -292,6 +304,11 @@ def apply_plan(operations: list[Operation], timeout: int, no_commit: bool = Fals
         for cmd, out in run_outputs:
             summary_lines.append(f"$ {cmd}")
             summary_lines.append(out)
+    if ssh_runs:
+        summary_lines.append(f"SSH runs ({len(ssh_runs)} — not reversible by code-exec undo):")
+        for rec in ssh_runs:
+            elev = " --sudo" if rec.get("elevated") else ""
+            summary_lines.append(f"- {rec.get('host')}{elev} -- {rec.get('command')} (exit {rec.get('exit_code')})")
     try:
         set_clipboard("\n".join(summary_lines))
     except Exception:

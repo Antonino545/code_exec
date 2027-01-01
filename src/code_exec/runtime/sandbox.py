@@ -191,3 +191,28 @@ def validate_run_command(cmd: str) -> bool:
     # Any other command (python script, build tools, npm, custom scripts)
     # is permitted with explicit interactive user confirmation in terminal
     return True
+
+
+def build_ssh_command(
+    host: str,
+    command: str,
+    *,
+    elevated: bool = False,
+    tty: bool | None = None,
+) -> list[str]:
+    """Build an explicit ssh argv list after approval, bypassing local sandbox."""
+    clean_host = host.strip()
+    clean_cmd = command.strip()
+    if not clean_host or clean_host.startswith("-"):
+        raise OpError("ERR|INVALID_SSH_HOST|invalid SSH host")
+    if not clean_cmd:
+        raise OpError("ERR|FORBIDDEN_COMMAND|empty SSH command")
+
+    use_tty = elevated if tty is None else tty
+    args = ["ssh", "-o", "BatchMode=no"]
+    if use_tty:
+        args.append("-t")
+    args.append(clean_host)
+    remote_cmd = f"sudo -p '[sudo] password for %u: ' -- {clean_cmd}" if elevated else clean_cmd
+    args.append(remote_cmd)
+    return args

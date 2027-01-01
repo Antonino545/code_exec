@@ -2,7 +2,7 @@
 // It follows code_exec_parser.py closely enough for a preview; the server does the real parsing.
 (() => {
   const COMMANDS = "CREATE|EDIT|EDIT_RANGE|REPLACE_SYMBOL|REPLACE_ALL|INSERT_BEFORE|INSERT_AFTER|APPEND|" +
-    "PREPEND|DELETE|MKDIR|MOVE|COPY|RENAME|PATCH|TOUCH|CHMOD|FETCH|RUN|COMMIT";
+    "PREPEND|DELETE|MKDIR|MOVE|COPY|RENAME|PATCH|TOUCH|CHMOD|FETCH|RUN|SSH|COMMIT";
   const OP_RE = new RegExp("^(" + COMMANDS + ")\\s+(.*)$");
   const KEYWORD_RE = /^(SEARCH|REPLACE|MARKER|CONTENT|EXPECT)\s*:?\s*(<{1,5})?$/i;
   const OPEN_RE = /^<{3,}(\s+\S.*)?$/;

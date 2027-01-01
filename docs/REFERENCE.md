@@ -115,7 +115,7 @@ The AI can analyze and explain its reasoning in plain text outside the code bloc
 | `PREPEND` | `PREPEND path <<< content >>>` | Prepends content to the start of a file. |
 | `INSERT_BEFORE` | `INSERT_BEFORE path MARKER <<<...>>> CONTENT <<<...>>>` | Inserts content immediately before an anchor. |
 | `INSERT_AFTER` | `INSERT_AFTER path MARKER <<<...>>> CONTENT <<<...>>>` | Inserts content immediately after an anchor. |
-| `REPLACE_SYMBOL` | `REPLACE_SYMBOL path:Symbol <<< ... >>>` | Replaces a whole function, method or class by name (Python, JS/TS, Java, C/C++/C#, Go, Rust, Swift, Kotlin, PHP, Scala, Dart, Ruby). Refuses when the name is ambiguous or its end is unclear. |
+| `REPLACE_SYMBOL` | `REPLACE_SYMBOL path:Symbol <<< ... >>>` | Replaces a whole function, method or class by name (Python, JS/TS, Java, C/C++/C#, Go, Rust, Swift, Kotlin, PHP, Scala, Dart, Ruby, and functions inside the `<script>` blocks of HTML, Vue and Svelte). Refuses when the name is ambiguous or its end is unclear. |
 | `FETCH` | `FETCH path[:start-end]` | Loads requested file or line range to clipboard for lazy context. |
 | `RUN` | `RUN shell command` | Runs a whitelisted or user-approved sandboxed command. |
 | `COMMIT` | `COMMIT message` | Scoped commit staging only modified files. |

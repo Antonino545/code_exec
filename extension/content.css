@@ -34,7 +34,8 @@
 }
 
 .ce-bridge-hidden-pre,
-.ce-bridge-wrap [hidden] {
+.ce-bridge-wrap [hidden],
+.ce-server-bar [hidden] {
   display: none !important;
 }
 
@@ -70,7 +71,7 @@
 
 /* A plan: no frame and no background, it is part of the reply. */
 .ce-bridge-wrap {
-  margin: 12px 0;
+  margin: 12px 0 88px;
 }
 
 .ce-bridge-bar {
@@ -671,4 +672,19 @@ summary.ce-run-head:hover { background: var(--ce-hover); }
 .ce-bridge-op-commit-row {
   border-left: 3px solid var(--ce-violet);
   background: color-mix(in srgb, var(--ce-violet) 6%, transparent);
+}
+
+/* The chat's project: reads as text, opens the list of projects when clicked. */
+.ce-folder-chip select {
+  appearance: auto;
+  border: 0;
+  background: transparent;
+  color: inherit;
+  font: inherit;
+  cursor: pointer;
+}
+
+.ce-folder-chip option {
+  background: var(--ce-soft);
+  color: var(--ce-text);
 }

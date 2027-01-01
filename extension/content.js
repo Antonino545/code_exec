@@ -4,7 +4,7 @@
   const { askUser, createAskItem, formatWhen, renderCommit, renderRun } = globalThis.CodeExecRunView;
   const MOUNTED_ATTR = "data-ce-bridge-mounted";
   const OPEN_DELIM = "\x3c\x3c\x3c";
-  const PLAN_RE = /^(CREATE|EDIT|EDIT_RANGE|REPLACE_SYMBOL|REPLACE_ALL|INSERT_BEFORE|INSERT_AFTER|APPEND|PREPEND|DELETE|MKDIR|MOVE|COPY|RENAME|PATCH|TOUCH|CHMOD|FETCH|RUN|COMMIT)\s+/m;
+  const PLAN_RE = /^(CREATE|EDIT|EDIT_RANGE|REPLACE_SYMBOL|REPLACE_ALL|INSERT_BEFORE|INSERT_AFTER|APPEND|PREPEND|DELETE|MKDIR|MOVE|COPY|RENAME|PATCH|TOUCH|CHMOD|FETCH|RUN|SSH|COMMIT)\s+/m;
   const ANSI_RE = /\x1b\[[0-9;]*[A-Za-z]/g;
   const MAX_FETCH_CLIPBOARD_BYTES = 75 * 1024;
   const MAX_FETCH_CLIPBOARD_CHARS = 18000;
@@ -113,7 +113,7 @@
     const text = code.textContent || "";
     // A plan can be only a commit. "type: message" tells it from SQL's COMMIT.
     if (/^\s*COMMIT\s+\w+(\([^)\n]*\))?!?:\s*\S/.test(text)) return true;
-    return PLAN_RE.test(text) && (text.includes("SEARCH") || text.includes(OPEN_DELIM) || /^(FETCH|RUN|DELETE|CREATE)\s+/m.test(text));
+    return PLAN_RE.test(text) && (text.includes("SEARCH") || text.includes(OPEN_DELIM) || /^(FETCH|RUN|SSH|DELETE|CREATE)\s+/m.test(text));
   }
 
   // Gemini's whole code block, "Code snippet" header included: our widget takes its place.
@@ -221,7 +221,7 @@
   }
 
   // `plan` is { key, title }: where to remember the result. `askEl` and `commitEl` are its boxes.
-  async function runPlan(planText, mode, logEl, statusEl, sendBtn, copyBtn, stopBtn, retryBtn, buttons, plan, askEl, commitEl) {
+  async function runPlan(planText, mode, logEl, statusEl, sendBtn, copyBtn, stopBtn, retryBtn, buttons, plan, askEl, commitEl, targetRoot) {
     await loadSettings();
     const base = "http://127.0.0.1:" + (settings.port || 8765);
     void refreshProjectStatus();
@@ -235,7 +235,7 @@
       const { items, diff, message, error } = run;
       globalThis.CodeExecHistory.saveRun({
         id: plan.key + "@" + startedAt, key: plan.key, title: plan.title, at: startedAt, mode, state,
-        root: projectStatus.root, path: window.location.pathname, items, diff, message, error, payload,
+        root: targetRoot, path: window.location.pathname, items, diff, message, error, payload,
         commit: run.commit || null,
       }).catch((error) => {
         if (!/Extension context invalidated/i.test(String(error))) {
@@ -281,7 +281,6 @@
     let fetchedContext = "";
 
     try {
-      const targetRoot = currentChatFolder() || projectStatus.root;
       const body = { plan: planText, mode: mode };
       if (targetRoot) body.root = targetRoot;
       const resp = await fetch(base + "/plan", {
@@ -293,6 +292,7 @@
       if (!resp.ok) throw new Error(init.error || "HTTP " + resp.status);
 
       jobId = init.job_id;
+      run.jobId = jobId;
       if (stopBtn) stopBtn._ceJobId = jobId;
       const evResp = await fetch(base + "/events/" + init.job_id, { headers: authHeaders() });
       if (!evResp.ok || !evResp.body) throw new Error("Stream HTTP " + evResp.status);
@@ -335,12 +335,13 @@
           } else if (event === "approval") {
             statusEl.textContent = "Waiting for you";
             const count = payload.asks.length;
+            const hasElevatedSsh = Boolean(payload.has_elevated_ssh);
             void askUser(askEl, count === 1 ? "Allow this?" : "Allow these " + count + " actions?", payload.asks.map(createAskItem), [
               { value: "once", label: "Yes, run it", primary: true },
               ...(payload.can_remember
                 ? [{ value: "always", label: "Yes, don't ask again", hint: "Remembers this exact command for this project." }] : []),
               { value: "no", label: "No" },
-            ]).then(async (answer) => {
+            ], { hasElevatedSsh }).then(async (answer) => {
               statusEl.textContent = "Running…";
               try {
                 await askBackground({ type: "CODE_EXEC_ANSWER", jobId, answer });
@@ -620,9 +621,21 @@
       };
     };
 
-    const execute = (planText, mode) => {
-      void runPlan(planText, mode, logEl, status, sendBtn, copyBtn, stopBtn, retryBtn, actionBtns, planInfo(), askEl, commitEl);
+    const run = (planText, mode, root) => {
+      void runPlan(planText, mode, logEl, status, sendBtn, copyBtn, stopBtn, retryBtn, actionBtns, planInfo(), askEl, commitEl, root);
     };
+
+    // Calls `next` with this chat's project, asking first when it is not known.
+    const withChatFolder = async (next) => {
+      if (!askEl.hidden) return;
+      const locked = [applyBtn, undoBtn, retryBtn].filter((button) => !button.disabled);
+      locked.forEach((button) => (button.disabled = true));
+      const root = await chooseChatFolder(askEl);
+      locked.forEach((button) => (button.disabled = false));
+      if (root !== null) await next(root);
+    };
+
+    const execute = (planText, mode) => void withChatFolder((root) => run(planText, mode, root));
 
     // Shows what was already done with this plan, for example after reloading the page.
     const restoreRun = () => {
@@ -676,14 +689,13 @@
       }
     });
     applyBtn.addEventListener("click", () => execute(getPlan(), "apply"));
-    undoBtn.addEventListener("click", async () => {
-      if (!askEl.hidden) return;
-      const folder = projectStatus.root ? " in " + folderName(projectStatus.root) : "";
+    undoBtn.addEventListener("click", () => void withChatFolder(async (root) => {
+      const folder = root ? " in " + folderName(root) : "";
       const answer = await askUser(askEl, "Undo the last applied plan" + folder + "?",
         [textElement("div", "ce-ask-why", "Restores its files. It cannot reverse what commands did.")],
         [{ value: "yes", label: "Yes, undo", primary: true }, { value: "no", label: "No" }]);
-      if (answer === "yes") execute("", "undo");
-    });
+      if (answer === "yes") run("", "undo", root);
+    }));
     retryBtn.addEventListener("click", () => {
       if (retryBtn._fixedPlan) execute(retryBtn._fixedPlan, "apply");
     });
@@ -761,13 +773,14 @@
       contextBtn.disabled = true;
       contextText.textContent = "Reading the project…";
       try {
-        const bundle = await askBackground({ type: "CODE_EXEC_GET_PROJECT_CONTEXT" });
+        const root = projectStatus.root; // The one the bar shows.
+        const bundle = await askBackground({ type: "CODE_EXEC_GET_PROJECT_CONTEXT", root });
         const result = globalThis.CodeExecGemini.attachProjectContext(
           bundle.filename || "PROJECT_CONTEXT.md",
           bundle.content,
         );
         if (!result.attached) throw new Error(result.message);
-        draftFolder = { root: projectStatus.root, sent: false };
+        draftFolder = { root, sent: false };
         refreshFolderChip();
         flashButton(contextBtn, contextText, contextLabel, "ready", "Context added", result.message);
       } catch (error) {
@@ -901,6 +914,37 @@
     return chatFolders[id] || "";
   }
 
+  // The project a plan of this chat changes. With more than one, the server's active project may
+  // belong to another chat, so ask once and remember the answer. Null when cancelled.
+  async function chooseChatFolder(askEl) {
+    const known = currentChatFolder();
+    if (known) return known;
+    await refreshProjectStatus();
+    const { root, roots } = projectStatus;
+    if (roots.length < 2) return root;
+    const answer = await askUser(askEl, "Which project is this chat about?", [], [
+      ...roots.map((path) => ({ value: path, label: folderName(path), hint: path, primary: path === root })),
+      { value: "", label: "Cancel" },
+    ]);
+    if (!answer) return null;
+    setChatFolder(answer);
+    return answer;
+  }
+
+  function setChatFolder(root) {
+    const id = globalThis.CodeExecHistory.chatId(window.location.pathname);
+    if (id) {
+      chatFolders[id] = root;
+      globalThis.CodeExecHistory.saveChatFolder(id, root)
+        .catch((error) => console.warn("code-exec: could not save this chat's folder.", error));
+    } else {
+      // A new chat keeps waiting for its id, unless the message is already sent.
+      draftFolder = { root, sent: Boolean(draftFolder?.sent || document.querySelector("user-query")) };
+    }
+    refreshFolderChip();
+    refreshServerBar();
+  }
+
   // In Gemini's message box, beside "+": which project this chat works on.
   function refreshFolderChip() {
     const root = settings.enabled ? currentChatFolder() : "";
@@ -913,7 +957,12 @@
     }
     if (!folderChip) {
       folderChip = textElement("div", "ce-folder-chip", "");
-      folderChip.append(createLogo(), textElement("span", "ce-folder-name", ""), textElement("span", "ce-folder-note", ""));
+      const select = textElement("select", "ce-folder-name", "");
+      select.setAttribute("aria-label", "Project of this chat");
+      select.addEventListener("change", (event) => {
+        if (event.isTrusted) setChatFolder(select.value);
+      });
+      folderChip.append(createLogo(), select, textElement("span", "ce-folder-note", ""));
     }
     const serverRoot = projectStatus.root;
     const isServed = projectStatus.roots.includes(root);
@@ -923,7 +972,8 @@
     if (folderChip._ceKey !== key) {
       folderChip._ceKey = key;
       folderChip.dataset.state = state;
-      folderChip.children[1].textContent = folderName(root);
+      const paths = projectStatus.roots.includes(root) ? projectStatus.roots : [root, ...projectStatus.roots];
+      folderChip.children[1].replaceChildren(...paths.map((path) => new Option(folderName(path), path, false, path === root)));
       folderChip.children[2].textContent = other ? "server is on " + folderName(serverRoot) : state === "off" ? "server off" : "";
       folderChip.title = other
         ? "This chat has the context of " + root + ", but Apply would change " + serverRoot + "."

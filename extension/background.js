@@ -1,7 +1,7 @@
 // Requests the server accepts only from the extension: a script in the Gemini page cannot make them.
 const REQUESTS = {
   // Builds a fresh bundle, so there is no need to run `code-exec bundle` first.
-  CODE_EXEC_GET_PROJECT_CONTEXT: { path: "/context", timeout: 60000, body: () => ({}) },
+  CODE_EXEC_GET_PROJECT_CONTEXT: { path: "/context", timeout: 60000, body: (message) => (message.root ? { root: String(message.root) } : {}) },
   CODE_EXEC_ANSWER: {
     path: "/approve",
     timeout: 8000,
@@ -16,6 +16,11 @@ const REQUESTS = {
     path: "/stop",
     timeout: 8000,
     body: (message) => ({ job_id: String(message.jobId) }),
+  },
+  CODE_EXEC_STDIN: {
+    path: "/stdin",
+    timeout: 8000,
+    body: (message) => ({ job_id: String(message.jobId), text: String(message.text ?? "") }),
   },
 };
 

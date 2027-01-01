@@ -288,6 +288,25 @@ def _parse_instruction(lines: list[str], i: int) -> tuple[Operation, int]:
     if command in {"RUN", "COMMIT"}:
         return Operation(command, (_unwrap(rest),)), i
 
+    if command == "SSH":
+        if " -- " not in rest:
+            raise ValueError("SSH requires '<host> [--sudo] -- <command>'")
+        prefix, raw_cmd = rest.split(" -- ", 1)
+        tokens = prefix.split()
+        if not tokens:
+            raise ValueError("SSH requires a target host before '--'")
+        elevated = "--sudo" in tokens[1:]
+        extra_flags = [tok for tok in tokens[1:] if tok != "--sudo"]
+        if extra_flags:
+            raise ValueError(f"Unsupported SSH option(s): {' '.join(extra_flags)}")
+        host = tokens[0].strip()
+        cmd = _unwrap(raw_cmd)
+        if not host or not cmd:
+            raise ValueError("SSH requires both host and command")
+        if any(ch in cmd for ch in ("\n", "\r", "\x00")):
+            raise ValueError("SSH command cannot contain newlines or NUL bytes")
+        return Operation("SSH", (host, elevated, cmd)), i
+
     if command in {"MOVE", "COPY", "RENAME"}:
         pair = _ARROW.match(rest) or re.match(r"^(\S.*?)\s+to\s+(\S.*)$", rest, re.IGNORECASE)
         if not pair:
@@ -402,6 +421,14 @@ def _sanitize_operation(op: Operation, lineno: int, warn: Callable[[str], None])
         if n:
             warn(f"line {lineno}: sanitized {n} escaped symbol(s) in {op.command} argument")
             return Operation(op.command, (cleaned,), source_line=op.source_line)
+        return op
+
+    if op.command == "SSH" and len(op.args) >= 3:
+        host, elevated, cmd_text = op.args[0], bool(op.args[1]), str(op.args[2])
+        cleaned, n = _sanitize_file_glitches(cmd_text, "command.sh")
+        if n:
+            warn(f"line {lineno}: sanitized {n} escaped symbol(s) in SSH argument")
+            return Operation("SSH", (host, elevated, cleaned), source_line=op.source_line)
         return op
 
     if op.args:

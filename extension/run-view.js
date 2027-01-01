@@ -83,7 +83,64 @@
     return report;
   }
 
-  function createCommandResult(item, active) {
+  function createStdinBar(jobId) {
+    const bar = textElement("div", "ce-ask-buttons", "");
+    bar.style.marginTop = "8px";
+    bar.style.display = "flex";
+    bar.style.gap = "6px";
+    bar.style.alignItems = "center";
+
+    const input = document.createElement("input");
+    input.className = "ce-commit-message";
+    input.type = "text";
+    input.placeholder = "Send input or password to command…";
+    input.setAttribute("aria-label", "Command input");
+
+    const toggle = textElement("button", "ce-bridge-btn", "Hide");
+    toggle.type = "button";
+    toggle.title = "Mask input characters";
+    toggle.addEventListener("click", (event) => {
+      if (!event.isTrusted) return;
+      const masked = input.type === "password";
+      input.type = masked ? "text" : "password";
+      toggle.textContent = masked ? "Hide" : "Show";
+      input.focus();
+    });
+
+    const send = textElement("button", "ce-bridge-btn ce-bridge-btn-apply", "Send");
+    send.type = "button";
+
+    const note = textElement("span", "ce-line-bad", "");
+    note.style.fontSize = "12px";
+
+    const submit = async (event) => {
+      if (!event.isTrusted || send.disabled) return;
+      send.disabled = true;
+      note.textContent = "";
+      const text = input.value + "\n";
+      input.value = "";
+      try {
+        await askBackground({ type: "CODE_EXEC_STDIN", jobId, text });
+      } catch (error) {
+        note.textContent = error.message;
+      } finally {
+        send.disabled = false;
+        input.focus();
+      }
+    };
+
+    send.addEventListener("click", submit);
+    // Keep typing inside the input instead of triggering Gemini shortcuts.
+    input.addEventListener("keydown", (event) => {
+      event.stopPropagation();
+      if (event.key === "Enter") void submit(event);
+    });
+
+    bar.append(input, toggle, send, note);
+    return bar;
+  }
+
+  function createCommandResult(item, active, jobId) {
     const { summarizeTests, listTests } = globalThis.CodeExecTests;
     const output = item.output.replace(/^(\s*\n)+/, "").trimEnd();
     const running = active && !item.ended;
@@ -100,7 +157,7 @@
       : !failed || running ? ""
         : !item.ended ? "Interrupted" : item.exitCode === null ? "Timed out" : "Exit code " + item.exitCode;
     if (chip) head.push(textElement("span", "ce-run-chip " + color, chip));
-    if (!output) {
+    if (!output && !running) {
       const line = textElement("div", "ce-run-cmd ce-run-head", "");
       line.append(...head);
       return line;
@@ -111,7 +168,12 @@
     const open = running || failed || (!summary && output.split("\n").length <= COLLAPSE_AFTER_LINES);
     const details = createDetails("ce-run-cmd", head, open);
     details.firstElementChild.classList.add("ce-run-head");
-    details.append(tests.length ? createTestReport(tests, output) : createOutput(output));
+    if (output) {
+      details.append(tests.length ? createTestReport(tests, output) : createOutput(output));
+    }
+    if (running && jobId) {
+      details.append(createStdinBar(jobId));
+    }
     return details;
   }
 
@@ -149,7 +211,7 @@
 
     groupedItems.forEach((item) => {
       if (item.type === "command") {
-        nodes.push(createCommandResult(item, run.active));
+        nodes.push(createCommandResult(item, run.active, run.jobId));
       } else {
         const label = item.count > 1 ? `${item.text} (×${item.count})` : item.text;
         const step = textElement("div", "ce-run-step", "");
@@ -180,10 +242,26 @@
   }
 
   // A question with its buttons, drawn in `box`. Resolves with the value of the button clicked.
-  function askUser(box, title, items, choices) {
+  function askUser(box, title, items, choices, options = {}) {
     return new Promise((resolve) => {
+      const elevated = Boolean(options && options.hasElevatedSsh);
       const buttons = document.createElement("div");
       buttons.className = "ce-ask-buttons";
+      let confirmCheck = null;
+      const nodes = [textElement("div", "ce-ask-title", title)];
+      if (elevated) {
+        const warn = textElement(
+          "div",
+          "ce-line-bad ce-ask-why",
+          "Privilegi elevati (sudo remoto): non reversibile con code-exec undo.",
+        );
+        const label = document.createElement("label");
+        label.className = "ce-ask-why";
+        confirmCheck = document.createElement("input");
+        confirmCheck.type = "checkbox";
+        label.append(confirmCheck, document.createTextNode(" Confermo l'esecuzione remota con sudo"));
+        nodes.push(warn, label);
+      }
       choices.forEach(({ value, label, primary, hint }) => {
         const button = textElement("button", "ce-bridge-btn" + (primary ? " ce-bridge-btn-apply" : ""), label);
         button.type = "button";
@@ -191,13 +269,18 @@
         button.addEventListener("click", (event) => {
           // A script in the page can fake a click, but not a trusted one.
           if (!event.isTrusted) return;
+          if (elevated && value !== "no" && confirmCheck && !confirmCheck.checked) {
+            confirmCheck.focus();
+            return;
+          }
           box.replaceChildren();
           box.hidden = true;
           resolve(value);
         });
         buttons.append(button);
       });
-      box.replaceChildren(textElement("div", "ce-ask-title", title), ...items, buttons);
+      nodes.push(...items, buttons);
+      box.replaceChildren(...nodes);
       box.hidden = false;
       box.scrollIntoView({ block: "nearest" });
     });

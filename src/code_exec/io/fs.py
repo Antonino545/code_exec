@@ -312,7 +312,39 @@ class VirtualFS(PlanFS):
 _running: set[subprocess.Popen] = set()
 _active_procs_by_thread: dict[int, set[subprocess.Popen]] = {}
 _stopped_threads: set[int] = set()
+_interactive_stdin_threads: set[int] = set()
+_active_stdin_by_thread: dict[int, subprocess.Popen] = {}
 _procs_lock = threading.Lock()
+
+
+def enable_thread_stdin(tid: int) -> None:
+    with _procs_lock:
+        _interactive_stdin_threads.add(tid)
+
+
+def clear_thread_stdin(tid: int) -> None:
+    with _procs_lock:
+        _interactive_stdin_threads.discard(tid)
+        _active_stdin_by_thread.pop(tid, None)
+
+
+def is_thread_stdin_enabled(tid: int) -> bool:
+    with _procs_lock:
+        return tid in _interactive_stdin_threads
+
+
+def send_thread_input(tid: int, text: str) -> bool:
+    """Write interactive input (e.g. confirmations or passwords) to the active process of `tid`."""
+    with _procs_lock:
+        proc = _active_stdin_by_thread.get(tid)
+    if proc is None or proc.stdin is None or proc.poll() is not None:
+        return False
+    try:
+        proc.stdin.write(text)
+        proc.stdin.flush()
+        return True
+    except (BrokenPipeError, OSError, ValueError):
+        return False
 
 
 def _register_running_proc(proc: subprocess.Popen) -> int:
@@ -320,6 +352,8 @@ def _register_running_proc(proc: subprocess.Popen) -> int:
     with _procs_lock:
         _running.add(proc)
         _active_procs_by_thread.setdefault(tid, set()).add(proc)
+        if proc.stdin is not None:
+            _active_stdin_by_thread[tid] = proc
     return tid
 
 
@@ -331,6 +365,8 @@ def _unregister_running_proc(proc: subprocess.Popen, tid: int) -> None:
             procs.discard(proc)
             if not procs:
                 _active_procs_by_thread.pop(tid, None)
+        if _active_stdin_by_thread.get(tid) is proc:
+            _active_stdin_by_thread.pop(tid, None)
 
 
 def stop_thread_commands(tid: int) -> bool:
@@ -534,6 +570,10 @@ class RealFS(PlanFS):
             actual_cmd, run_env = build_strict_command(command, current_root)
             shown_cmd = f"{command} (sandboxed: no network, no writes outside the project)"
             self.auto_ran.append(command)
+        elif custom:
+            # Explicitly approved custom/risky commands (scripts, ./update, .sh, installs) may use the network.
+            actual_cmd, run_env = command, os.environ.copy()
+            shown_cmd = actual_cmd
         else:
             actual_cmd, extra_env = build_sandboxed_command(command, custom)
             shown_cmd = actual_cmd
@@ -549,13 +589,14 @@ class RealFS(PlanFS):
         chunks: list[str] = []
         timed_out = threading.Event()
         timer: threading.Timer | None = None
+        interactive_stdin = is_thread_stdin_enabled(threading.get_ident())
         try:
             proc = subprocess.Popen(
                 actual_cmd,
                 shell=True,
                 cwd=current_root,
                 env=stream_env,
-                stdin=subprocess.DEVNULL,  # nobody can answer: a command that asks must not wait forever
+                stdin=subprocess.PIPE if interactive_stdin else subprocess.DEVNULL,
                 stdout=subprocess.PIPE,
                 stderr=subprocess.STDOUT,
                 text=True,
@@ -575,16 +616,41 @@ class RealFS(PlanFS):
 
             try:
                 if proc.stdout is not None:
-                    for line in proc.stdout:
-                        chunks.append(line)
-                        sys.stdout.write(line)
-                        sys.stdout.flush()
+                    if interactive_stdin:
+                        try:
+                            fd = proc.stdout.fileno()
+                        except (AttributeError, OSError, ValueError):
+                            fd = None
+                        if fd is not None:
+                            while True:
+                                raw_chunk = os.read(fd, 1024)
+                                if not raw_chunk:
+                                    break
+                                piece = raw_chunk.decode("utf-8", errors="replace")
+                                chunks.append(piece)
+                                sys.stdout.write(piece)
+                                sys.stdout.flush()
+                        else:
+                            for line in proc.stdout:
+                                chunks.append(line)
+                                sys.stdout.write(line)
+                                sys.stdout.flush()
+                    else:
+                        for line in proc.stdout:
+                            chunks.append(line)
+                            sys.stdout.write(line)
+                            sys.stdout.flush()
                 returncode = proc.wait()
             except KeyboardInterrupt:
                 _stop(proc)
                 proc.wait()
                 raise
             finally:
+                if proc.stdin is not None:
+                    try:
+                        proc.stdin.close()
+                    except OSError:
+                        pass
                 if proc.stdout is not None:
                     proc.stdout.close()
                 if timer is not None:
@@ -634,6 +700,125 @@ class RealFS(PlanFS):
             if isinstance(stdout_text, str) and stdout_text.strip():
                 err_msg += f"\n\nOutput:\n{stdout_text.strip()}"
             raise CommandFailed(err_msg)
+
+    def run_ssh(self, host: str, command: str, elevated: bool = False) -> dict:
+        """Execute an explicit SSH command after approval (bypasses local sandbox, never logs stdin)."""
+        from code_exec.runtime.sandbox import build_ssh_command
+
+        argv = build_ssh_command(host, command, elevated=elevated)
+        display_cmd = f"ssh {'-t ' if elevated else ''}{host} -- {'sudo ' if elevated else ''}{command}"
+        ui.command(display_cmd)
+
+        current_root = _current_root()
+        limit = self.timeout or None
+        env = os.environ.copy()
+        env.setdefault("PYTHONUNBUFFERED", "1")
+        # Never expose local secret env vars to remote wrappers.
+        for key in list(env):
+            if "PASSWORD" in key.upper() or "SECRET" in key.upper():
+                env.pop(key, None)
+
+        chunks: list[str] = []
+        timed_out = threading.Event()
+        timer: threading.Timer | None = None
+        interactive_stdin = is_thread_stdin_enabled(threading.get_ident())
+        self.ran_commands.append(display_cmd)
+
+        try:
+            proc = subprocess.Popen(
+                argv,
+                cwd=current_root,
+                env=env,
+                stdin=subprocess.PIPE if interactive_stdin else subprocess.DEVNULL,
+                stdout=subprocess.PIPE,
+                stderr=subprocess.STDOUT,
+                text=True,
+                bufsize=1,
+                start_new_session=True,
+            )
+            tid = _register_running_proc(proc)
+            emit_event("command", command=display_cmd)
+            if limit:
+                def _kill_on_timeout():
+                    timed_out.set()
+                    _stop(proc)
+
+                timer = threading.Timer(limit, _kill_on_timeout)
+                timer.daemon = True
+                timer.start()
+
+            try:
+                if proc.stdout is not None:
+                    if interactive_stdin:
+                        try:
+                            fd = proc.stdout.fileno()
+                        except (AttributeError, OSError, ValueError):
+                            fd = None
+                        if fd is not None:
+                            while True:
+                                raw_chunk = os.read(fd, 1024)
+                                if not raw_chunk:
+                                    break
+                                piece = raw_chunk.decode("utf-8", errors="replace")
+                                chunks.append(piece)
+                                sys.stdout.write(piece)
+                                sys.stdout.flush()
+                        else:
+                            for line in proc.stdout:
+                                chunks.append(line)
+                                sys.stdout.write(line)
+                                sys.stdout.flush()
+                    else:
+                        for line in proc.stdout:
+                            chunks.append(line)
+                            sys.stdout.write(line)
+                            sys.stdout.flush()
+                returncode = proc.wait()
+            except KeyboardInterrupt:
+                _stop(proc)
+                proc.wait()
+                raise
+            finally:
+                if proc.stdin is not None:
+                    try:
+                        proc.stdin.close()
+                    except OSError:
+                        pass
+                if proc.stdout is not None:
+                    proc.stdout.close()
+                if timer is not None:
+                    timer.cancel()
+                _unregister_running_proc(proc, tid)
+        except OSError as exc:
+            raise CommandFailed(f"Cannot execute SSH command: {display_cmd}: {exc}") from None
+
+        if timed_out.is_set():
+            emit_event("command_end", exit_code=None)
+            raise CommandFailed(f"SSH command timed out after {self.timeout}s: {display_cmd}") from None
+
+        if is_thread_stopped(threading.get_ident()):
+            emit_event("command_end", exit_code=returncode)
+            raise CommandFailed(f"SSH command stopped by user: {display_cmd}") from None
+
+        stdout_text = "".join(chunks)
+        if stdout_text and not stdout_text.endswith("\n"):
+            sys.stdout.write("\n")
+            sys.stdout.flush()
+        emit_event("command_end", exit_code=returncode)
+
+        if returncode != 0:
+            err_msg = f"SSH command failed (exit {returncode}): {display_cmd}"
+            if stdout_text.strip():
+                err_msg += f"\n\nOutput:\n{stdout_text.strip()}"
+            raise CommandFailed(err_msg)
+
+        return {
+            "host": host,
+            "command": command,
+            "elevated": elevated,
+            "exit_code": returncode,
+            "undoable": False,
+        }
 
     def rollback(self) -> list[str]:
         errors = []

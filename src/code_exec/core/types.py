@@ -68,7 +68,7 @@ SHELL_CHAINING_OPERATORS = (";", "&&", "||", "|", "&", "`", "$", "\n", "\r", "<"
 
 COMMANDS = {
     "CREATE", "EDIT", "DELETE", "MOVE", "COPY", "RENAME", "MKDIR",
-    "INSERT_BEFORE", "INSERT_AFTER", "APPEND", "PREPEND", "RUN",
+    "INSERT_BEFORE", "INSERT_AFTER", "APPEND", "PREPEND", "RUN", "SSH",
     "COMMIT", "REPLACE_ALL", "CHMOD", "TOUCH", "PATCH", "FETCH", "EDIT_RANGE",
     "REPLACE_SYMBOL",
 }

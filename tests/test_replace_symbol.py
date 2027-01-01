@@ -94,6 +94,21 @@ class ReplaceSymbolTests(unittest.TestCase):
             with self.subTest(source=source):
                 self.assertEqual(find_symbols(path, source, "total"), [])
 
+    def test_functions_inside_html_scripts(self):
+        page = (
+            "<!-- <script>function total() {}</script> -->\n<h1>Don't {stop</h1>\n"
+            '<script type="application/json">{"total": 1}</script>\n'
+            "<script>\n  function total(a) {\n    return `</p>${a}`;\n  }\n</script>\n<p>}</p>\n"
+        )
+        changed, start, end = replace_symbol("a.html", page, "total", "function total(a) {\n  return 10;\n}")
+        self.assertEqual((start, end), (5, 7))
+        self.assertEqual(changed, page.replace("return `</p>${a}`;", "return 10;"))
+
+    def test_html_function_on_a_tag_line_is_not_replaced(self):
+        for page in ("<script>function total() {}\n</script>\n", "<script>\nfunction total() {}</script>\n"):
+            with self.subTest(page=page):
+                self.assertEqual(find_symbols("a.html", page, "total"), [])
+
     def test_plan_syntax(self):
         for head in ("REPLACE_SYMBOL a.py:Store.total <<<", "REPLACE_SYMBOL a.py Store.total\n<<<"):
             with self.subTest(head=head):

@@ -28,7 +28,14 @@ if ($args -contains "-Dev") {
     $installDir = Join-Path $env:LOCALAPPDATA "code-exec"
     if (Test-Path (Join-Path $installDir ".git")) {
         Write-Host "Updating repository in $installDir..." -ForegroundColor Yellow
-        git -C $installDir pull --ff-only
+        # main can be force-pushed, so fall back to a reset when the copy has no edits.
+        git -C $installDir fetch origin main
+        if ($LASTEXITCODE -eq 0) {
+            git -C $installDir merge --ff-only FETCH_HEAD
+            if ($LASTEXITCODE -ne 0 -and -not (git -C $installDir status --porcelain --untracked-files=no)) {
+                git -C $installDir reset --keep FETCH_HEAD
+            }
+        }
     } else {
         Write-Host "Cloning code-exec repository to $installDir..." -ForegroundColor Cyan
         git clone --depth=1 $repoUrl $installDir

@@ -24,6 +24,7 @@ COMMAND_ALIASES = {
     "RUN_COMMAND": "RUN",
     "EXEC": "RUN",
     "EXECUTE": "RUN",
+    "SSH_EXEC": "SSH",
     "READ": "FETCH",
     "READ_FILE": "FETCH",
     "FETCH_FILE": "FETCH",

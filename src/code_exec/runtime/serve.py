@@ -29,7 +29,7 @@ from code_exec.runtime.picker import PickerError, folder_problem, pick_folder
 from code_exec.runtime.policy import assess
 from code_exec.runtime.sandbox import sandbox_available
 from code_exec.core.settings import (
-    allowed_commands, bridge_token, remember_commands, remember_project, saved_projects,
+    allowed_commands, allowed_ssh_hosts, bridge_token, remember_commands, remember_project, saved_projects,
 )
 from code_exec.core.types import OpError, ROOT
 from code_exec.ui.banner import print_banner
@@ -210,8 +210,11 @@ def _run_job(
     worker_tid: int | None = None,
     root_lock: threading.Lock | None = None,
 ) -> None:
+    from code_exec.io.fs import clear_thread_stdin, enable_thread_stdin
+
     tid = worker_tid if worker_tid is not None else threading.get_ident()
     clear_thread_stop(tid)
+    enable_thread_stdin(tid)
     try:
         if action_mode == "undo":
             if root_lock is not None:
@@ -240,7 +243,8 @@ def _run_job(
             reason, deferred, match_cache = preflight(operations)
             sandbox_ok = sandbox_available(root)
             remembered = allowed_commands(root)
-            needs = assess(operations, root, remembered, sandbox_ok)
+            ssh_hosts = allowed_ssh_hosts(root)
+            needs = assess(operations, root, remembered, sandbox_ok, allowed_ssh_hosts=ssh_hosts)
             diff_text = generate_plan_diff(operations, _match_cache=match_cache)
         job_q.put((
             "preflight",
@@ -259,6 +263,8 @@ def _run_job(
             return
 
         is_pure_fetch = all(op.command == "FETCH" for op in operations)
+        has_ssh = any(op.command == "SSH" for op in operations)
+        has_elevated_ssh = any(op.command == "SSH" and len(op.args) >= 2 and bool(op.args[1]) for op in operations)
         approved: frozenset[str] = frozenset()
         if not is_pure_fetch and needs.asks:
             answer = ""
@@ -268,7 +274,8 @@ def _run_job(
                     "approval",
                     {
                         "asks": [{"what": what, "why": why} for what, why in needs.asks],
-                        "can_remember": bool(needs.rememberable),
+                        "can_remember": bool(needs.rememberable) and not has_ssh,
+                        "has_elevated_ssh": has_elevated_ssh,
                     },
                 ))
                 answer = approval.wait()
@@ -277,7 +284,7 @@ def _run_job(
                 job_q.put(("error", {"message": f"{message} Nothing was changed.", "declined": True}))
                 return
             approved = frozenset(needs.commands)
-            if answer == "always" and not remember_commands(root, needs.rememberable):
+            if answer == "always" and needs.rememberable and not has_ssh and not remember_commands(root, needs.rememberable):
                 job_q.put(("step", {"text": "Approved, but the choice could not be saved: you will be asked again."}))
 
         exec_guard = root_lock if root_lock is not None else threading.Lock()
@@ -352,6 +359,7 @@ def _run_job(
             sys.stderr.flush()
         job_q.put(("error", {"message": err_msg, "stopped": stopped}))
     finally:
+        clear_thread_stdin(tid)
         clear_thread_stop(tid)
         job_q.put(("_end", {}))
 
@@ -521,6 +529,21 @@ def serve(
                 return
             self._send_json(200, {"ok": True})
 
+        def _send_stdin(self, payload: dict[str, Any]) -> None:
+            from code_exec.io.fs import send_thread_input
+
+            job_id = str(payload.get("job_id", ""))
+            text = str(payload.get("text", ""))
+            with jobs_lock:
+                tid = job_threads.get(job_id)
+            if tid is None:
+                self._send_json(404, {"error": "Job is not running."})
+                return
+            if not send_thread_input(tid, text):
+                self._send_json(409, {"error": "No running command is accepting input."})
+                return
+            self._send_json(200, {"ok": True})
+
         def _stop_job(self, payload: dict[str, Any]) -> None:
             job_id = str(payload.get("job_id", ""))
             with jobs_lock:
@@ -632,9 +655,9 @@ def serve(
         def do_POST(self) -> None:
             if not self._authorized():
                 return
-            if self.path in {"/context", "/roots", "/select-project", "/approve", "/commit", "/stop", "/shutdown"} and not self._from_extension():
+            if self.path in {"/context", "/roots", "/select-project", "/approve", "/commit", "/stop", "/stdin", "/shutdown"} and not self._from_extension():
                 return
-            if self.path not in {"/plan", "/select-project", "/context", "/roots", "/approve", "/commit", "/stop", "/shutdown"}:
+            if self.path not in {"/plan", "/select-project", "/context", "/roots", "/approve", "/commit", "/stop", "/stdin", "/shutdown"}:
                 self._send_json(404, {"error": "Not found"})
                 return
             try:
@@ -705,6 +728,9 @@ def serve(
                 return
             if self.path == "/stop":
                 self._stop_job(payload)
+                return
+            if self.path == "/stdin":
+                self._send_stdin(payload)
                 return
 
             action_mode = str(payload.get("mode", "dry_run")).strip().lower()

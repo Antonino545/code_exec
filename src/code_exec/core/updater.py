@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import json
+import os
 import shutil
 import subprocess
 import sys
@@ -127,6 +128,27 @@ def _upgrade_with(command: list[str], label: str, error_code: str) -> bool:
     return True
 
 
+def _update_git_checkout(install_dir: Path) -> str:
+    """Move a git checkout to origin/main, even after main was force-pushed."""
+
+    def git(*args: str) -> str:
+        res = subprocess.run(["git", *args], cwd=install_dir, capture_output=True, text=True, check=True)
+        return res.stdout.strip()
+
+    git("fetch", "origin", "main")
+    try:
+        return git("merge", "--ff-only", "FETCH_HEAD")
+    except subprocess.CalledProcessError:
+        # Only the installer's own copy may drop its history; any other checkout
+        # can hold the user's commits.
+        managed = [Path(os.environ.get("CODE_EXEC_DIR") or Path.home() / ".code_exec_app")]
+        if os.environ.get("LOCALAPPDATA"):
+            managed.append(Path(os.environ["LOCALAPPDATA"]) / "code-exec")  # install.ps1
+        if install_dir.resolve() not in [path.resolve() for path in managed] or git("status", "--porcelain", "--untracked-files=no"):
+            raise
+    return git("reset", "--keep", "FETCH_HEAD")
+
+
 def update_code_exec(target_dir: Path | None = None) -> bool:
     c = ui.palette
     install_dir = target_dir or Path(__file__).resolve().parents[3]
@@ -172,9 +194,8 @@ def update_code_exec(target_dir: Path | None = None) -> bool:
     if (install_dir / ".git").exists():
         print(c.paint(f"  Updating git repository at {install_dir}...", c.SLATE))
         try:
-            subprocess.run(["git", "fetch", "origin", "main"], cwd=install_dir, check=True)
-            res = subprocess.run(["git", "pull", "origin", "main"], cwd=install_dir, capture_output=True, text=True, check=True)
-            print(c.paint(f"  ✔ {res.stdout.strip()}", c.GREEN))
+            summary = _update_git_checkout(install_dir)
+            print(c.paint(f"  ✔ {summary}", c.GREEN))
             print(c.paint(f"\n  ✨ code-exec successfully updated to {remote['sha']}!\n", c.GREEN, bold=True))
             return True
         except subprocess.CalledProcessError as exc:

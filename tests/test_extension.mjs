@@ -363,6 +363,25 @@ test("background fetches project context only for its Gemini content script", as
   assert.equal(result.content, "# Project context");
 });
 
+test("background asks for the context of the project the page names", async () => {
+  const bodies = [];
+  const listener = createBackgroundWorker({
+    fetchImpl: async (url, options) => {
+      bodies.push(JSON.parse(options.body));
+      return { ok: true, text: async () => "# Project context" };
+    },
+  });
+  await new Promise((resolve) => {
+    listener(
+      { type: "CODE_EXEC_GET_PROJECT_CONTEXT", root: "/work/second" },
+      { id: "test-extension", tab: { id: 4 }, url: "https://gemini.google.com/app" },
+      resolve,
+    );
+  });
+
+  assert.deepEqual(bodies, [{ root: "/work/second" }]);
+});
+
 test("background rejects project-context requests from other pages", async () => {
   let fetchCalled = false;
   const listener = createBackgroundWorker({

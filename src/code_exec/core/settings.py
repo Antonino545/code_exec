@@ -81,6 +81,18 @@ def allowed_commands(root: Path) -> frozenset[str]:
     return frozenset(item for item in saved if isinstance(item, str))
 
 
+def allowed_ssh_hosts(root: Path) -> frozenset[str]:
+    """Per-project SSH host allowlist stored in settings.json (never saves SSH commands)."""
+    data = _load() or {}
+    try:
+        saved = data["projects"][str(root)]["ssh_hosts"]
+    except (KeyError, TypeError):
+        return frozenset()
+    if not isinstance(saved, list):
+        return frozenset()
+    return frozenset(item.strip() for item in saved if isinstance(item, str) and item.strip())
+
+
 def remember_commands(root: Path, commands: list[str]) -> bool:
     """Save exact command lines the user does not want to be asked about again."""
     def change(data: dict) -> None:

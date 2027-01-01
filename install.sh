@@ -41,7 +41,12 @@ if [ "${1:-}" = "--dev" ]; then
 else
     if [ -d "$INSTALL_DIR/.git" ]; then
         echo -e "${CYAN}●${RESET} Updating existing installation in ${BOLD}$INSTALL_DIR${RESET}..."
-        git -C "$INSTALL_DIR" pull --ff-only || true
+        # main can be force-pushed, so fall back to a reset when the copy has no edits.
+        if git -C "$INSTALL_DIR" fetch origin main; then
+            git -C "$INSTALL_DIR" merge --ff-only FETCH_HEAD ||
+                { [ -z "$(git -C "$INSTALL_DIR" status --porcelain --untracked-files=no)" ] &&
+                    git -C "$INSTALL_DIR" reset --keep FETCH_HEAD; } || true
+        fi
     else
         echo -e "${CYAN}●${RESET} Cloning code_exec repository to ${BOLD}$INSTALL_DIR${RESET}..."
         git clone --depth=1 "$REPO_URL" "$INSTALL_DIR"
