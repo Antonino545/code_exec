@@ -7,11 +7,6 @@ const REQUESTS = {
     timeout: 8000,
     body: (message) => ({ job_id: String(message.jobId), answer: String(message.answer) }),
   },
-  CODE_EXEC_COMMIT: {
-    path: "/commit",
-    timeout: 60000,
-    body: (message) => ({ job_id: String(message.jobId), message: String(message.message) }),
-  },
   CODE_EXEC_STOP: {
     path: "/stop",
     timeout: 8000,
@@ -88,4 +83,13 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
     .then((content) => sendResponse({ ok: true, filename: "PROJECT_CONTEXT.md", content }))
     .catch((error) => sendResponse({ ok: false, error: error.message || String(error) }));
   return true;
+});
+
+// After "Update and restart", open Gemini tabs still run the old content scripts.
+chrome.storage?.local.get({ reloadGemini: false }, ({ reloadGemini }) => {
+  if (!reloadGemini) return;
+  chrome.storage.local.remove("reloadGemini");
+  chrome.tabs.query({ url: "https://gemini.google.com/*" }, (tabs) => {
+    for (const tab of tabs) chrome.tabs.reload(tab.id);
+  });
 });

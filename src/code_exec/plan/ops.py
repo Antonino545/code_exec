@@ -381,6 +381,4 @@ def execute(op: Operation, fs, _match_cache: dict | None = None) -> str | None:
     if command == "RUN":
         fs.run(args[0])
         return None
-    if command == "COMMIT":
-        return None
     raise OpError(f"Unsupported command: {command}")

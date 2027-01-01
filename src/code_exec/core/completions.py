@@ -53,7 +53,6 @@ FLAGS = [
     ("", "--verify", "Run verification command after applying (e.g. pytest)"),
     ("", "--timeout", "Seconds allowed per RUN command"),
     ("", "--no-run", "Refuse plans containing RUN commands"),
-    ("", "--no-commit", "Skip git commit prompt even if COMMIT is present"),
     ("", "--ignore-file", "Path or name of custom ignore configuration file"),
     ("", "--target-dir", "Target directory for context export"),
     ("", "--install-completions", "Install shell autocompletions for active shell"),
@@ -97,7 +96,6 @@ _code_exec() {{
         '--file[Read instructions from file]:file:_files' \\
         '--dry-run[Validate and show operations without applying]' \\
         '--no-run[Refuse plans that contain RUN commands]' \\
-        '--no-commit[Skip git commit prompt even if COMMIT is present]' \\
         '--timeout[Seconds allowed per RUN command]:seconds:' \\
         '--with-tree[Append current file tree to copied instructions]' \\
         '(-v --verbose)'{{-v,--verbose}}'[Show matching tier diagnostics]' \\

@@ -18,7 +18,7 @@ from code_exec.plan.guards import check_python_syntax
 from code_exec.ui.terminal import emit_event, ui
 # Re-exported so existing callers keep importing these from here.
 from code_exec.io.fetch import _find_symbol_range, handle_fetch_operations  # noqa: F401 (re-export)
-from code_exec.io.git import generate_commit_prompt, perform_git_commit  # noqa: F401 (re-export)
+from code_exec.io.git import generate_commit_prompt  # noqa: F401 (re-export)
 
 from code_exec.core.types import CommandFailed, OpError, Operation, ROOT  # noqa: F401 (re-export)
 from code_exec.runtime.sandbox import build_strict_command, sandbox_available
@@ -113,11 +113,11 @@ def _save_recovery(fs: RealFS, *, recovery_required: bool = False) -> tuple[bool
     return True, f"Recovery manifest saved at {fs.backup_dir / 'manifest.json'}. Use code-exec undo to restore journaled file changes."
 
 
-def apply_plan(operations: list[Operation], timeout: int, no_commit: bool = False, ask_commit: bool = True, dry_run: bool = False, match_cache: dict | None = None, verify_cmd: str | None = None,
+def apply_plan(operations: list[Operation], timeout: int, dry_run: bool = False, match_cache: dict | None = None, verify_cmd: str | None = None,
                approved: frozenset = frozenset(), remembered: frozenset = frozenset()) -> int:
     AUDIT_FUZZY_RESOLUTIONS.clear()
     fetch_ops = [op for op in operations if op.command == "FETCH"]
-    exec_ops = [op for op in operations if op.command not in {"COMMIT", "FETCH"}]
+    exec_ops = [op for op in operations if op.command != "FETCH"]
 
     if fetch_ops:
         try:
@@ -136,11 +136,7 @@ def apply_plan(operations: list[Operation], timeout: int, no_commit: bool = Fals
             signal.signal(signal.SIGTERM, _raise_interrupt)
         except (ValueError, OSError):
             pass
-    commit_op = next((op for op in operations if op.command == "COMMIT"), None)
-    commit_msg = commit_op.args[0] if commit_op else None
     ui.start_apply(len(exec_ops))
-    if commit_msg and not exec_ops:
-        emit_event("step", text="No file changes in this plan, only a commit")
     modified_paths: list[str] = []
     run_outputs: list[tuple[str, str]] = []
     ssh_runs: list[dict] = []
@@ -151,8 +147,6 @@ def apply_plan(operations: list[Operation], timeout: int, no_commit: bool = Fals
     try:
         step = 0
         for op in operations:
-            if op.command == "COMMIT":
-                continue
             step += 1
             try:
                 if op.command == "SSH":
@@ -190,7 +184,7 @@ def apply_plan(operations: list[Operation], timeout: int, no_commit: bool = Fals
                         sys.stdout = orig_stdout
                     captured = buf.getvalue().strip()
                     if captured:
-                        run_outputs.append((op.args[0], _trim_output(captured, head=40, tail=80, max_chars=4000)))
+                        run_outputs.append((op.args[0], _trim_output(captured, head=100, tail=300, max_chars=24000)))
                 else:
                     message = execute(op, fs, _match_cache=match_cache)
             except OpError as exc:
@@ -289,7 +283,6 @@ def apply_plan(operations: list[Operation], timeout: int, no_commit: bool = Fals
                 return 1
 
     unique_modified = list(dict.fromkeys(modified_paths))
-    emit_event("changed", paths=[str(path) for path in unique_modified], message=commit_msg or "")
     summary_lines = [
         "Plan applied: OK",
         f"Operations: {len(exec_ops)}",
@@ -313,16 +306,4 @@ def apply_plan(operations: list[Operation], timeout: int, no_commit: bool = Fals
         set_clipboard("\n".join(summary_lines))
     except Exception:
         pass
-    if commit_msg and not no_commit:
-        # Committing is never automatic: unattended runs (--yes) leave it to you.
-        if not ask_commit:
-            ui.note(f"Not committed. Suggested message: {commit_msg}", "info")
-        elif ui.prompt_commit(commit_msg):
-            unique_paths = list(dict.fromkeys(modified_paths))
-            success, out = perform_git_commit(commit_msg, unique_paths)
-            if success:
-                ui.commit_success(out, commit_msg)
-            else:
-                ui.commit_failed(out)
-
     return 0

@@ -508,35 +508,6 @@ summary.ce-run-head:hover { background: var(--ce-hover); }
   gap: 8px;
 }
 
-.ce-commit {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  gap: 8px;
-  margin-top: 10px;
-  font-size: 13px;
-}
-
-.ce-commit-message {
-  height: 32px;
-  min-width: 160px;
-  flex: 1;
-  padding: 0 12px;
-  border: 1px solid var(--ce-border);
-  border-radius: 16px;
-  outline: none;
-  background: transparent;
-  color: var(--ce-text);
-  font: inherit;
-}
-
-.ce-commit-message:focus { border-color: var(--ce-accent); }
-.ce-commit-note { flex-basis: 100%; }
-.ce-commit-note:empty { display: none; }
-.ce-commit-info { color: var(--ce-muted); }
-.ce-commit-files { flex-basis: 100%; color: var(--ce-muted); }
-.ce-commit-files summary { cursor: pointer; }
-.ce-commit-files pre { max-height: 180px; margin: 6px 0 0; overflow: auto; font-size: 12px; }
 
 /* In Gemini's message box, beside "+". */
 .ce-folder-chip {
@@ -665,15 +636,6 @@ summary.ce-run-head:hover { background: var(--ce-hover); }
   .ce-run-spinner::before { animation: none; }
   .ce-bridge-op-toggle .ce-icon { transition: none; }
 }
-.ce-op-commit {
-  background: color-mix(in srgb, var(--ce-violet) 16%, transparent);
-  color: var(--ce-violet);
-}
-.ce-bridge-op-commit-row {
-  border-left: 3px solid var(--ce-violet);
-  background: color-mix(in srgb, var(--ce-violet) 6%, transparent);
-}
-
 /* The chat's project: reads as text, opens the list of projects when clicked. */
 .ce-folder-chip select {
   appearance: auto;

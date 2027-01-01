@@ -9,10 +9,14 @@
 <body>
   <header class="ce-popup-header">
     <img class="ce-popup-mark" src="icons/icon.svg" alt="">
-    <div>
+    <div class="ce-popup-brand">
       <h1 class="ce-popup-title">code-exec Bridge</h1>
       <p class="ce-popup-subtitle">Quick controls for Gemini</p>
     </div>
+    <span class="ce-pill" id="header-status" data-state="pending" aria-live="polite">
+      <span class="ce-pill-dot" aria-hidden="true"></span>
+      <span id="header-status-text">Checking</span>
+    </span>
   </header>
 
   <section class="ce-popup-card" aria-labelledby="ce-project-title">
@@ -27,17 +31,25 @@
     <p class="ce-help" id="project-message" role="status" aria-live="polite"></p>
   </section>
 
-  <section class="ce-popup-card" aria-labelledby="ce-history-title">
-    <div class="ce-history-head">
-      <h2 class="ce-popup-section-title" id="ce-history-title">Recent runs</h2>
-      <button class="ce-history-clear" id="clear-history" type="button" hidden>Clear</button>
-    </div>
-    <ol class="ce-history" id="history"></ol>
-    <p class="ce-help" id="history-empty">Plans you apply will appear here. They are saved only in this browser.</p>
-  </section>
+  <details class="ce-settings" id="history-section">
+    <summary>
+      <span id="ce-history-title">Recent runs</span>
+      <span class="ce-settings-chevron" aria-hidden="true"></span>
+    </summary>
+    <section class="ce-popup-card" aria-labelledby="ce-history-title">
+      <div class="ce-history-head">
+        <button class="ce-history-clear" id="clear-history" type="button" hidden>Clear</button>
+      </div>
+      <ol class="ce-history" id="history"></ol>
+      <p class="ce-help" id="history-empty">Plans you apply will appear here. They are saved only in this browser.</p>
+    </section>
+  </details>
 
   <details class="ce-settings" id="settings">
-    <summary>Settings</summary>
+    <summary>
+      <span>Settings</span>
+      <span class="ce-settings-chevron" aria-hidden="true"></span>
+    </summary>
   <section class="ce-popup-card" aria-labelledby="ce-settings-title">
     <h2 class="ce-popup-section-title" id="ce-settings-title">Preferences</h2>
     <div class="ce-toggle-row">
@@ -78,6 +90,13 @@
     <div class="ce-status" id="status" role="status" aria-live="polite">
       <span id="status-message"></span>
     </div>
+  </section>
+
+  <section class="ce-popup-card" aria-labelledby="ce-update-title">
+    <h2 class="ce-popup-section-title" id="ce-update-title">Update</h2>
+    <p class="ce-help">Gets the latest code, restarts the local server and reloads this extension and your Gemini tabs.</p>
+    <button class="ce-save" id="update" type="button">Update and restart</button>
+    <p class="ce-help" id="update-message" role="status" aria-live="polite"></p>
   </section>
   </details>
 

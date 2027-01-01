@@ -66,9 +66,9 @@ class PlanExtraction(Base):
     def test_nested_backticks_inside_content_block(self):
         r = ops(
             "Plan:\n```code_exec\nCREATE README.md\n<<<\n```python\nprint('nested')\n```\n>>>\n"
-            "COMMIT feat: update readme\n```\nDone."
+            "RUN git commit -m 'update readme'\n```\nDone."
         )
-        self.assertEqual([o.command for o in r], ["CREATE", "COMMIT"])
+        self.assertEqual([o.command for o in r], ["CREATE", "RUN"])
         self.assertIn("```python", r[0].data)
 
     def test_unrelated_code_blocks_are_ignored(self):
@@ -102,15 +102,15 @@ class PlanExtraction(Base):
                          ("EDIT", "src/utils.py", "timeout = 10", "timeout = 30"))
 
     def test_prose_around_bare_plan(self):
-        r = ops("Sure, here is the change.\n\nDELETE a.py\nCOMMIT chore: x\n\nLet me know if you need more!")
-        self.assertEqual([o.command for o in r], ["DELETE", "COMMIT"])
+        r = ops("Sure, here is the change.\n\nDELETE a.py\nRUN git commit -m x\n\nLet me know if you need more!")
+        self.assertEqual([o.command for o in r], ["DELETE", "RUN"])
 
     def test_thinking_tags_ignored_even_with_fake_plan_inside(self):
         r = ops("<thinking>\n```code_exec\nDELETE important.py\n```\n</thinking>\nEDIT a.py\n<<<<\na\n====\nb\n>>>>")
         self.assertEqual([o.command for o in r], ["EDIT"])
 
     def test_missing_closing_fence_but_complete_plan_is_accepted(self):
-        r = ops("Explanation\n```code_exec\nDELETE a.py\nCOMMIT chore: x")
+        r = ops("Explanation\n```code_exec\nDELETE a.py\nRUN git commit -m x")
         self.assertEqual(len(r), 2)
         self.assertTrue(any("closing marker missing" in w for w in p.take_warnings()))
 
@@ -274,13 +274,13 @@ class BlockStyles(Base):
 
     def test_several_blocks_under_one_edit(self):
         cases = {
-            "divider": "EDIT a.py\n<<<<\na\n====\nA\n>>>>\n<<<<\nb\n====\nB\n>>>>\nCOMMIT feat: x",
-            "keyword": "EDIT a.py\nSEARCH <<<\na\n>>>\nREPLACE <<<\nA\n>>>\nSEARCH <<<\nb\n>>>\nREPLACE <<<\nB\n>>>\nCOMMIT feat: x",
+            "divider": "EDIT a.py\n<<<<\na\n====\nA\n>>>>\n<<<<\nb\n====\nB\n>>>>\nRUN git commit -m x",
+            "keyword": "EDIT a.py\nSEARCH <<<\na\n>>>\nREPLACE <<<\nA\n>>>\nSEARCH <<<\nb\n>>>\nREPLACE <<<\nB\n>>>\nRUN git commit -m x",
         }
         for label, plan in cases.items():
             with self.subTest(label):
                 r = ops(plan)
-                self.assertEqual([o.command for o in r], ["EDIT", "EDIT", "COMMIT"])
+                self.assertEqual([o.command for o in r], ["EDIT", "EDIT", "RUN"])
                 self.assertEqual([(o.data, o.extra) for o in r[:2]], [("a", "A"), ("b", "B")])
                 self.assertEqual(r[1].args, ("a.py",))
 

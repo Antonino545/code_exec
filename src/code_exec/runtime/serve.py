@@ -5,13 +5,13 @@ from __future__ import annotations
 
 import hmac
 import json
+import os
 import queue
 import subprocess
 import sys
 import threading
 import time
 import uuid
-from collections import OrderedDict
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from typing import Any, Callable
@@ -19,11 +19,11 @@ from urllib.error import URLError
 from urllib.parse import parse_qs, urlsplit
 from urllib.request import Request, urlopen
 
+from code_exec.core.updater import update_checkout
 from code_exec._version import __version__
 from code_exec.core.host import use_project_root
 from code_exec.runtime.execution import apply_plan, generate_plan_diff, preflight
 from code_exec.io.fs import clear_thread_stop, is_thread_stopped, stop_thread_commands, undo_last_run
-from code_exec.io.git import perform_git_commit, uncommitted_paths
 from code_exec.plan.parser import extract_plan, parse_operations
 from code_exec.runtime.picker import PickerError, folder_problem, pick_folder
 from code_exec.runtime.policy import assess
@@ -39,7 +39,6 @@ from code_exec.ui.mascot import Mascot
 _ALLOWED_ORIGINS = ("https://gemini.google.com", "chrome-extension://")
 _MAX_PROJECT_CONTEXT_BYTES = 5 * 1024 * 1024
 _APPROVAL_TIMEOUT = 600  # seconds to answer before the plan is dropped
-_MAX_COMMITTABLE_JOBS = 50
 
 
 class _Approval:
@@ -76,14 +75,10 @@ class _StreamForwarder:
         self._orig = orig
         self._q = q
         self.failure = ""
-        self.changed: dict[str, Any] = {}
 
     def emit_event(self, kind: str, data: dict[str, Any]) -> None:
         if kind == "failure":
             self.failure = str(data.get("message", ""))
-        elif kind == "changed":
-            self.changed = data
-            return
         self._q.put((kind, data))
 
     def write(self, s: str) -> int:
@@ -206,7 +201,6 @@ def _run_job(
     root: Path,
     timeout: int,
     approval: _Approval | None = None,
-    on_changed: Callable[[list[str]], None] | None = None,
     worker_tid: int | None = None,
     root_lock: threading.Lock | None = None,
 ) -> None:
@@ -296,8 +290,6 @@ def _run_job(
                 rc = apply_plan(
                     operations,
                     timeout=timeout,
-                    no_commit=True,
-                    ask_commit=False,
                     dry_run=False,
                     match_cache=match_cache,
                     approved=approved,
@@ -313,17 +305,6 @@ def _run_job(
                 fetched_context = fetched_file.read_text(encoding="utf-8")
 
         if rc == 0:
-            paths = forwarder.changed.get("paths", [])
-            commit = None
-            asked = next((op.args[0] for op in operations if op.command == "COMMIT"), "")
-            # A plan that only commits is about the changes that are already there.
-            whole_project = bool(asked) and not paths
-            if (paths or whole_project) and _in_git_repo(root):
-                if whole_project:
-                    paths = uncommitted_paths()
-                commit = {"message": asked, "paths": paths, "whole_project": whole_project}
-                if on_changed and paths:
-                    on_changed(paths)
             job_q.put((
                 "done",
                 {
@@ -331,7 +312,6 @@ def _run_job(
                     "action": "apply",
                     "exit_code": rc,
                     "fetched_context": fetched_context,
-                    "commit": commit,
                 },
             ))
         else:
@@ -364,6 +344,13 @@ def _run_job(
         job_q.put(("_end", {}))
 
 
+def _restart_command() -> list[str]:
+    """This same server again, from the code that is on disk now."""
+    checkout = Path(__file__).resolve().parents[3] / "code_exec.py"
+    start = [str(checkout)] if checkout.is_file() else ["-m", "code_exec.cli"]
+    return [sys.executable, *start, *sys.argv[1:]]
+
+
 def serve(
     root: Path | None = None,
     port: int = 8765,
@@ -386,7 +373,6 @@ def serve(
     jobs: dict[str, queue.Queue] = {}
     approvals: dict[str, _Approval] = {}
     job_threads: dict[str, int] = {}
-    committable: OrderedDict[str, tuple[Path, list[str]]] = OrderedDict()  # job id -> (root, files it changed)
     jobs_lock = threading.Lock()
     token = bridge_token()
     mascot = Mascot(busy=lambda: bool(job_threads))
@@ -431,6 +417,7 @@ def serve(
             return f"Unknown project root: {requested}"
         return "No project selected. Click Select Project in the extension popup."
 
+    restart = threading.Event()
     def _lock_for(target: Path) -> threading.Lock:
         with jobs_lock:
             lock = root_locks.get(target)
@@ -557,27 +544,20 @@ def serve(
             stop_thread_commands(tid)
             self._send_json(200, {"ok": True})
 
-        def _commit(self, payload: dict[str, Any]) -> None:
-            job_id = str(payload.get("job_id", ""))
-            message = str(payload.get("message", "")).strip()
-            if not message:
-                self._send_json(400, {"error": "Write a commit message."})
-                return
+        def _update_and_restart(self) -> None:
             with jobs_lock:
-                entry = committable.get(job_id)
-            if not entry:
-                self._send_json(409, {"error": "These changes can no longer be committed from here."})
+                busy = bool(job_threads) or picker["state"] == "open"
+            if busy:
+                self._send_json(409, {"error": "A run or the folder window is still open."})
                 return
-            commit_root, paths = entry
-            with _lock_for(commit_root), use_project_root(commit_root), mascot.paused():
-                ok, output = perform_git_commit(message, paths)
-                if ok:
-                    with jobs_lock:
-                        committable.pop(job_id, None)
-            if ok:
-                self._send_json(200, {"ok": True, "message": output})
-            else:
-                self._send_json(409, {"error": output})
+            try:
+                message = update_checkout()
+            except RuntimeError as exc:
+                self._send_json(409, {"error": f"Update failed: {exc}"})
+                return
+            restart.set()
+            self._send_json(200, {"ok": True, "message": message})
+            threading.Thread(target=self.server.shutdown, daemon=True).start()
 
         def do_OPTIONS(self) -> None:
             # A preflight carries no token, only the Host and Origin checks apply.
@@ -655,9 +635,9 @@ def serve(
         def do_POST(self) -> None:
             if not self._authorized():
                 return
-            if self.path in {"/context", "/roots", "/select-project", "/approve", "/commit", "/stop", "/stdin", "/shutdown"} and not self._from_extension():
+            if self.path in {"/context", "/roots", "/select-project", "/approve", "/stop", "/stdin", "/shutdown", "/update"} and not self._from_extension():
                 return
-            if self.path not in {"/plan", "/select-project", "/context", "/roots", "/approve", "/commit", "/stop", "/stdin", "/shutdown"}:
+            if self.path not in {"/plan", "/select-project", "/context", "/roots", "/approve", "/stop", "/stdin", "/shutdown", "/update"}:
                 self._send_json(404, {"error": "Not found"})
                 return
             try:
@@ -701,6 +681,10 @@ def serve(
                 threading.Thread(target=self.server.shutdown, daemon=True).start()
                 return
 
+            if self.path == "/update":
+                self._update_and_restart()
+                return
+
             if self.path == "/select-project":
                 # Answers at once: the popup closes when the window takes the focus, and reads /health later.
                 with jobs_lock:
@@ -722,9 +706,6 @@ def serve(
 
             if self.path == "/approve":
                 self._answer_approval(payload)
-                return
-            if self.path == "/commit":
-                self._commit(payload)
                 return
             if self.path == "/stop":
                 self._stop_job(payload)
@@ -751,12 +732,6 @@ def serve(
                 jobs[job_id] = q
                 approvals[job_id] = approval
 
-            def remember_changes(paths: list[str]) -> None:
-                with jobs_lock:
-                    committable[job_id] = (target_root, paths)
-                    while len(committable) > _MAX_COMMITTABLE_JOBS:
-                        committable.popitem(last=False)
-
             started_evt = threading.Event()
             worker_holder: dict[str, int] = {}
 
@@ -774,7 +749,6 @@ def serve(
                         target_root,
                         timeout,
                         approval,
-                        remember_changes,
                         worker_tid=tid,
                         root_lock=_lock_for(target_root),
                     )
@@ -812,4 +786,8 @@ def serve(
         pass
     finally:
         server.server_close()
+    if restart.is_set():
+        # Same process id, so launchd and systemd keep tracking it.
+        command = _restart_command()
+        os.execv(command[0], command)
     return 0

@@ -147,21 +147,33 @@ def build_strict_command(command: str, root: Path) -> tuple[str, dict[str, str]]
     return shlex.join(args), env
 
 
+# Recursive delete of the filesystem root or the home folder: refused even with approval.
+_WIPES_EVERYTHING = re.compile(
+    r"\brm\s+(?:-\S+\s+)*-(?:[a-z]*r[a-z]*|-recursive)\s+(?:-\S+\s+)*[\"']?(?:/|~|\$HOME|\$\{HOME\})/?\*?[\"']?(?=\s*(?:$|[;&|]))",
+    re.IGNORECASE,
+)
+
+
 def validate_run_command(cmd: str) -> bool:
     """
     Returns True if the command requires mandatory interactive confirmation, False if auto-allowed.
-    Raises OpError only for empty commands or dangerous / forbidden patterns (rm -rf, sudo, mkfs, etc.).
+    Raises OpError only for empty commands or patterns no approval can allow (sudo, mkfs, rm -rf /, etc.).
     """
     trimmed = cmd.strip()
     if not trimmed:
         raise OpError("ERR|FORBIDDEN_COMMAND|empty command")
 
     cmd_lower = trimmed.lower()
+    if _WIPES_EVERYTHING.search(trimmed):
+        raise OpError(f"ERR|FORBIDDEN_COMMAND|{trimmed} - would delete the filesystem root or home folder")
 
     # Block destructive/dangerous patterns
     for forbidden in FORBIDDEN_RUN_SUBSTRINGS:
+        if forbidden == "sudo" and trimmed.startswith("--terminal "):
+            continue  # the user types the password in a Terminal window
         if forbidden.lower() in cmd_lower:
-            raise OpError(f"ERR|FORBIDDEN_COMMAND|{trimmed} - contains forbidden pattern '{forbidden}'")
+            hint = ". Use: RUN --terminal <command>" if forbidden == "sudo" else ""
+            raise OpError(f"ERR|FORBIDDEN_COMMAND|{trimmed} - contains forbidden pattern '{forbidden}'{hint}")
 
     # Conservative on purpose: even quoted shell characters require approval.
     # Check the original input so stripping cannot hide newline commands.

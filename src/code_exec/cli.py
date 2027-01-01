@@ -82,7 +82,6 @@ from code_exec.runtime.execution import (  # noqa: F401 (re-export)
     handle_fetch_operations,
     interactive_fuzzy_resolver,
     preflight,
-    perform_git_commit,
     read_input,
     should_show_folder_tree,
     validate_fuzzy_replacement_safety,
@@ -186,8 +185,6 @@ def _main_impl(argv=None) -> int:
                         help="Apply without confirmation")
     parser.add_argument("--no-run", action="store_true",
                         help="Refuse plans that contain RUN commands")
-    parser.add_argument("--no-commit", action="store_true",
-                        help="Skip git commit prompt even if COMMIT is present")
     parser.add_argument("--timeout", type=int, default=DEFAULT_RUN_TIMEOUT,
                         help=f"Seconds allowed per RUN command, 0 = no limit "
                              f"(default {DEFAULT_RUN_TIMEOUT})")
@@ -363,7 +360,6 @@ def _main_impl(argv=None) -> int:
         args.dry_run,
         args.yes,
         args.no_run,
-        args.no_commit,
         args.export_plan,
         args.bundle,
         getattr(args, "watch", False),
@@ -628,7 +624,7 @@ def _main_impl(argv=None) -> int:
         ui.show_diff(diff_text)
 
     if args.dry_run:
-        return apply_plan(operations, args.timeout, no_commit=True, dry_run=True, match_cache=match_cache)
+        return apply_plan(operations, args.timeout, dry_run=True, match_cache=match_cache)
 
     is_pure_fetch = all(op.command == "FETCH" for op in operations)
     if args.verify and not sandbox_ok:
@@ -647,7 +643,7 @@ def _main_impl(argv=None) -> int:
         if answer == "always" and not remember_commands(ROOT, needs.rememberable):
             ui.warn("Could not save that choice; you will be asked again next time.")
 
-    return apply_plan(operations, args.timeout, no_commit=args.no_commit, ask_commit=not args.yes,
+    return apply_plan(operations, args.timeout, 
                       match_cache=match_cache, verify_cmd=args.verify,
                       approved=approved, remembered=remembered)
 

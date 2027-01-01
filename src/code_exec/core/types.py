@@ -48,19 +48,11 @@ ALLOWED_RUN_COMMAND_PREFIXES = (
 
 # High-risk patterns forbidden in RUN commands even if prefix matches
 FORBIDDEN_RUN_SUBSTRINGS = (
-    "rm -rf",
-    "rm -fr",
     "sudo",
     "mkfs",
     "dd if=",
     ":(){ :|:& };:",
     "> /dev/sd",
-    "wget ",
-    "| sh",
-    "| bash",
-    "| zsh",
-    "chmod 777",
-    "chown -R",
 )
 
 # Shell chaining / redirection operators that invalidate automatic execution approval

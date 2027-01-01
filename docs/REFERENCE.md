@@ -160,7 +160,8 @@ Forbidden commands and protected files always stay blocked. "Don't ask again" is
 1. **Command Whitelisting**:
    - See [what asks first](#what-asks-first). Test tools execute project code, so they run without asking only inside the sandbox.
    - Risky commands require your confirmation, in the terminal or in the browser extension. `--yes` does not bypass it.
-   - Destructive patterns (`rm -rf`, `sudo`, `curl | sh`, `wget`) are strictly blocked.
+   - `sudo`, `mkfs`, `dd if=` and `rm -r` on `/` or the home folder are always blocked. Everything else, including `rm -rf <folder>`, `wget` and `curl | sh`, asks and then runs with your full permissions.
+   - `RUN --net <command>` asks, then runs a normally sandboxed command with network.
 
 2. **Network Sandboxing**:
    - Approved custom runs execute the whole shell expression inside the network-restricted wrapper on macOS (`sandbox-exec`) and Linux (`unshare -r -n`). Approved network commands, including package installations and curl, are exempt. Windows proxy settings are best-effort restrictions, not an OS network sandbox.

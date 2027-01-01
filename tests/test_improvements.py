@@ -297,7 +297,6 @@ class TestImprovements(unittest.TestCase):
         mock_args.diff = False
         mock_args.yes = False
         mock_args.timeout = 10
-        mock_args.no_commit = False
         mock_args.dry_run = False
         mock_args.verify = None
 
@@ -340,7 +339,6 @@ class TestImprovements(unittest.TestCase):
         mock_args.diff = False
         mock_args.yes = True
         mock_args.timeout = 10
-        mock_args.no_commit = False
         mock_args.dry_run = False
         mock_args.verify = None
 
@@ -378,7 +376,6 @@ class TestImprovements(unittest.TestCase):
         mock_args.diff = False
         mock_args.yes = True
         mock_args.timeout = 10
-        mock_args.no_commit = False
         mock_args.dry_run = False
         mock_args.verify = None
         mock_args.notify = True
@@ -468,7 +465,6 @@ class TestImprovements(unittest.TestCase):
         mock_args.yes = True
         mock_args.diff = False
         mock_args.timeout = 10
-        mock_args.no_commit = False
         mock_args.dry_run = False
         mock_args.verify = None
 
@@ -502,7 +498,6 @@ class TestImprovements(unittest.TestCase):
         mock_args.yes = True
         mock_args.diff = False
         mock_args.timeout = 10
-        mock_args.no_commit = False
         mock_args.dry_run = False
         mock_args.verify = None
 
@@ -775,7 +770,7 @@ class TestImprovements(unittest.TestCase):
              patch("code_exec.io.fs.BACKUP_ROOT", self.test_root / ".code_exec" / "backups"), \
              patch("code_exec.runtime.execution.ROOT", self.test_root), \
              patch("code_exec.runtime.execution.set_clipboard", side_effect=lambda txt: copied.update(val=txt)):
-            rc = apply_plan(ops, timeout=10, no_commit=True)
+            rc = apply_plan(ops, timeout=10)
 
         self.assertEqual(rc, 0)
         summary = copied.get("val", "")

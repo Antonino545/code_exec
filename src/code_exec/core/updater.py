@@ -19,6 +19,7 @@ GITHUB_RAW_BASE = f"https://raw.githubusercontent.com/{GITHUB_REPO}/main"
 CORE_MODULES = [
     "code_exec.py",
     "src/code_exec/__init__.py",
+    "src/code_exec/runtime/terminal_handoff.py",
     "src/code_exec/_version.py",
     "src/code_exec/cli.py",
     "src/code_exec/core/__init__.py",
@@ -132,7 +133,10 @@ def _update_git_checkout(install_dir: Path) -> str:
     """Move a git checkout to origin/main, even after main was force-pushed."""
 
     def git(*args: str) -> str:
-        res = subprocess.run(["git", *args], cwd=install_dir, capture_output=True, text=True, check=True)
+        res = subprocess.run(
+            ["git", *args], cwd=install_dir, capture_output=True, text=True, check=True,
+            stdin=subprocess.DEVNULL, timeout=60,
+        )
         return res.stdout.strip()
 
     git("fetch", "origin", "main")
@@ -147,6 +151,32 @@ def _update_git_checkout(install_dir: Path) -> str:
         if install_dir.resolve() not in [path.resolve() for path in managed] or git("status", "--porcelain", "--untracked-files=no"):
             raise
     return git("reset", "--keep", "FETCH_HEAD")
+
+
+def update_checkout(install_dir: Path | None = None) -> str:
+    """Update without asking, for the extension button. Returns what happened."""
+    install_dir = install_dir or Path(__file__).resolve().parents[3]
+    if not (install_dir / ".git").exists():
+        raise RuntimeError("Not a git install: run `code-exec update` in a terminal.")
+
+    def head(*args: str) -> str:
+        return subprocess.run(
+            ["git", "rev-parse", *args, "HEAD"], cwd=install_dir, capture_output=True,
+            text=True, check=True, timeout=10,
+        ).stdout.strip()
+
+    try:
+        branch = head("--abbrev-ref")
+        if branch != "main":
+            return f"On branch {branch}: not updated."
+        before = head("--short")
+        _update_git_checkout(install_dir)
+        after = head("--short")
+    except subprocess.CalledProcessError as exc:
+        raise RuntimeError((exc.stderr or str(exc)).strip()) from exc
+    except (OSError, subprocess.SubprocessError) as exc:
+        raise RuntimeError(str(exc)) from exc
+    return f"Already up to date ({after})." if before == after else f"Updated {before} → {after}."
 
 
 def update_code_exec(target_dir: Path | None = None) -> bool:

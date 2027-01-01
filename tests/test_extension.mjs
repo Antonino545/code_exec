@@ -418,7 +418,7 @@ test("background surfaces a missing context bundle from the server", async () =>
   assert.match(result.error, /Run `code-exec bundle` first/);
 });
 
-test("background sends an answer and a commit only for their own job", async () => {
+test("background sends an answer only for its own job", async () => {
   const sent = [];
   const listener = createBackgroundWorker({
     fetchImpl: async (url, options) => {
@@ -429,13 +429,11 @@ test("background sends an answer and a commit only for their own job", async () 
   const sender = { id: "test-extension", tab: { id: 4 }, url: "https://gemini.google.com/app/abc" };
   const send = (message, from = sender) => new Promise((resolve) => { listener(message, from, resolve); });
   await send({ type: "CODE_EXEC_ANSWER", jobId: "j1", answer: "once", extra: "ignored" });
-  await send({ type: "CODE_EXEC_COMMIT", jobId: "j1", message: "Fix it" });
   const refused = await send({ type: "CODE_EXEC_ANSWER", jobId: "j1", answer: "once" }, { ...sender, url: "https://example.com/" });
 
   assert.equal(refused.ok, false);
   assert.deepEqual(sent, [
     ["/approve", "POST", { job_id: "j1", answer: "once" }],
-    ["/commit", "POST", { job_id: "j1", message: "Fix it" }],
   ]);
 });
 

@@ -119,7 +119,7 @@ class TestResilienceAndSecurity(unittest.TestCase):
             Operation("EDIT", (f"{self.scratch_rel}/rollback_target.txt",), "nonexistent pattern\n", "fail\n"),
         ]
 
-        exit_code = apply_plan(ops, timeout=60, no_commit=True)
+        exit_code = apply_plan(ops, timeout=60)
         self.assertEqual(exit_code, 1)
         # Verify rollback restored modified file and removed created file
         self.assertEqual(target.read_text(encoding="utf-8"), "initial content\n")
@@ -264,30 +264,10 @@ class TestResilienceAndSecurity(unittest.TestCase):
                 self.assertIn("Generate a concise, scoped conventional commit message", prompt)
                 self.assertIn("+new_feature = True", prompt)
                 self.assertIn("untracked_file.txt", prompt)
-                self.assertIn("COMMIT type(scope):", prompt)
+                self.assertIn("RUN git add -A && git commit", prompt)
                 self.assertGreater(tokens, 0)
                 self.assertIsNone(dump_file)
                 mock_set.assert_called_once()
-
-    def test_perform_git_commit_standalone_success(self):
-        from unittest.mock import patch, MagicMock
-        from code_exec.cli import perform_git_commit
-        status_mock = MagicMock(stdout=" M file.py\n")
-        cached_mock = MagicMock(stdout="file.py\n")
-        commit_mock = MagicMock(stdout="[main abc1234] feat: standalone\n")
-        with patch("subprocess.run", side_effect=[status_mock, MagicMock(), cached_mock, commit_mock]):
-            success, msg = perform_git_commit("feat: standalone", [])
-            self.assertTrue(success)
-            self.assertIn("feat: standalone", msg)
-
-    def test_perform_git_commit_standalone_clean(self):
-        from unittest.mock import patch, MagicMock
-        from code_exec.cli import perform_git_commit
-        status_mock = MagicMock(stdout="")
-        with patch("subprocess.run", return_value=status_mock):
-            success, msg = perform_git_commit("feat: standalone", [])
-            self.assertFalse(success)
-            self.assertIn("No changes detected in git repository to commit", msg)
 
     def test_complex_five_stage_rollback(self):
         fs = RealFS(timeout=10)

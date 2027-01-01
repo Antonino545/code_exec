@@ -125,8 +125,6 @@ class TerminalUI(PromptMixin, MessageMixin, PanelMixin):
             return f"{args[0]} {c.paint('→', c.SLATE)} {args[1]}", "", 0, 0
         if cmd == "CHMOD":
             return f"{args[0]} {c.paint(args[1], c.WHITE)}", "", 0, 0
-        if cmd == "COMMIT":
-            return c.paint(f'"{args[0]}"', c.WHITE), "", 0, 0
         if cmd == "FETCH":
             range_info = f" {c.paint(f'lines {args[1]}', c.CYAN)}" if len(args) > 1 and args[1] else ""
             return f"{args[0]}{range_info}", "", 0, 0
@@ -184,7 +182,7 @@ class TerminalUI(PromptMixin, MessageMixin, PanelMixin):
         c = self.palette
         total = len(operations)
         nw = len(str(total))
-        self._steps = [op for op in operations if op.command != "COMMIT"]
+        self._steps = [op for op in operations ]
         asks = dict(assessment.asks) if assessment is not None else {}
 
         groups: dict[str, list] = {}

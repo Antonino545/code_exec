@@ -78,7 +78,7 @@ class MessageMixin:
 
     def commit_prompt_copied(self, prompt_len: int, tokens: int = 0, file_path: Path | None = None) -> None:
         c = self.palette
-        tip_text = "Diff is large! File copied to clipboard: paste (Cmd+V/Ctrl+V) directly into chat to attach." if file_path else "Paste (Cmd+V / Ctrl+V) into your AI chat to generate a COMMIT plan."
+        tip_text = "Diff is large! File copied to clipboard: paste (Cmd+V/Ctrl+V) directly into chat to attach." if file_path else "Paste (Cmd+V / Ctrl+V) into your AI chat to generate a commit plan."
         token_str = f"~{tokens:,} tokens ({prompt_len:,} chars)" if tokens else f"{prompt_len:,} characters"
         lines = [
             self._line("Git diff prompt copied to your clipboard.", c.WHITE, bold=True),
@@ -88,14 +88,6 @@ class MessageMixin:
         if file_path:
             lines.append(self._kv("File", c.paint(str(file_path), c.CYAN, bold=True)))
         self._card("Commit prompt copied", "ok", lines)
-
-    def prompt_commit(self, default_msg: str) -> bool:
-        c = self.palette
-        self._card("Git commit", "info", [
-            self._kv("Message", c.paint(default_msg, c.WHITE, bold=True)),
-        ])
-        answer = self.prompt_choice("Commit these changes to git? [y/N]", default="n").lower()
-        return answer in {"y", "yes"}
 
     def confirm_undo(self, backup: str, paths: list[str]) -> bool:
         c = self.palette
@@ -107,18 +99,6 @@ class MessageMixin:
         self._card("Undo", "warn", lines)
         answer = self.prompt_choice("Undo these changes? [y/N]", default="n").lower()
         return answer in {"y", "yes"}
-
-    def commit_success(self, commit_output: str, commit_msg: str) -> None:
-        c = self.palette
-        lines = [self._kv("Message", c.paint(commit_msg, c.WHITE, bold=True))]
-        first_line = next((ln.strip() for ln in commit_output.split("\n") if ln.strip()), "")
-        if first_line:
-            lines.append(self._kv("Result", c.paint(first_line, c.SLATE)))
-        self._card("Committed", "ok", lines)
-
-    def commit_failed(self, error: str) -> None:
-        c = self.palette
-        self._card("Commit skipped", "warn", [self._line(error, c.AMBER)])
 
     def _mark_heavy(self, items: list[tuple[str, int]], total: int, ignore_file: str) -> list[str] | None | str:
         """Arrow-key checklist for review_large_export, or "unsupported" on terminals without it."""

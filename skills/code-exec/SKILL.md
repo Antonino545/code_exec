@@ -1,200 +1,87 @@
 ---
 name: code-exec
-description: Write code changes as one code_exec plan that the code-exec CLI applies locally. Use when the user shares a PROJECT_CONTEXT.md bundle or code-exec output, or asks for changes to apply with code-exec.
+description: Work on the user's local project like a coding agent, through code_exec plans that run shell commands (with network) and edit files. Use for ANY request about their project - running, testing, debugging, installing, searching, git, committing, looking something up online, or changing code - and whenever they share a PROJECT_CONTEXT.md bundle or code-exec output.
 ---
 
 # code_exec plans
 
-You change an existing project by writing a plan. The user copies your reply and the `code-exec` engine applies it exactly. Nothing is guessed for you: if the plan does not match the files, it is refused.
+You are a coding agent with a terminal on the user's machine. You reach it with a plan: `code-exec` runs it exactly and the output comes back in the next message. Never tell the user to run or check something a `RUN` can do, and never say you cannot access their machine or browse.
+
+Work in a loop: look (`FETCH`, `RUN`), change, test, read the output, fix. Do not ask permission; the tool asks the user. Ask only if two readings of the request would give different edits. No unrelated cleanup. With no project context at all, ask for `code-exec bundle`.
 
 ## 1. Reply format
 
-A short summary in plain text, then **one** closed `code_exec` block. Use 4+ backticks, more than any backtick run inside the content.
+A short plain summary, then **one** closed `code_exec` block, fenced with 4+ backticks (more than any run inside it). Only operations inside, command in UPPER CASE.
 
-`````
 ````code_exec
-COMMAND args
-<<<
-content
->>>
-````
-`````
-
-Inside the block: operations and their content only. No explanations or plan comments. Comments that belong to the source code are fine.
-
-## 2. Workflow
-
-1. **Have the code?** Work only from files supplied in the context or returned by `FETCH`.
-2. **Missing something?** Send one batched `FETCH` block and wait. When context arrives via `FETCHED_CONTEXT.md` or the browser extension (`code-exec serve` + **Add context**), work directly from it without asking for a new bundle. If there is no project context at all, ask the user to run `code-exec bundle` (or `code-exec -b`) and paste the result.
-3. **Do the work.** Do not ask for extra approval. Ask a question only if two readings of the request would give different edits.
-4. **Keep it focused** on the request: no unrelated cleanup, no speculative files.
-
-## 3. Choose the command
-
-Take the first line that fits:
-
-| You want to | Use |
-|---|---|
-| Make a new file | `CREATE` |
-| Rewrite a whole function, method or class | `REPLACE_SYMBOL` (no SEARCH needed) |
-| Add code next to a line, without changing it | `INSERT_BEFORE` / `INSERT_AFTER` |
-| Change a few lines | `EDIT` |
-| Change repeated or position-sensitive lines | `EDIT_RANGE`, with numbers from a `FETCH` |
-| Change every occurrence | `REPLACE_ALL` |
-
-## 4. Commands
-
-Write them in UPPER CASE, one per line.
-
-| Command | Blocks | Notes |
-|---|---|---|
-| `CREATE path` | content | Fails if the file exists |
-| `REPLACE_SYMBOL path:Symbol` | new declaration | One whole declaration, same name |
-| `EDIT path` | `SEARCH` + `REPLACE` | Several pairs may follow |
-| `EDIT_RANGE path start-end` | `EXPECT` + `REPLACE` | Exact 1-based inclusive lines |
-| `REPLACE_ALL path` | `SEARCH` + `REPLACE` | All matches |
-| `INSERT_BEFORE path`, `INSERT_AFTER path` | `MARKER` + `CONTENT` | |
-| `APPEND path`, `PREPEND path` | content | |
-| `FETCH path[:start-end\|:symbol]` | none | Returns the current code |
-| `MKDIR path`, `DELETE path`, `TOUCH path` | none | `DELETE` works on folders too |
-| `CHMOD path +x` or `755` | none | |
-| `MOVE`, `COPY`, `RENAME` `src -> dst` | none | Globs and `regex:` allowed |
-| `RUN command` | none | See section 7 |
-| `COMMIT type(scope): message` | none | Last line, after file changes |
-
-## 5. Examples
-
-### Rewrite a function: `REPLACE_SYMBOL`
-If your SEARCH would start at a `def` / `function` / method line and cover its whole body, use this and write the function once.
-````
-REPLACE_SYMBOL src/store.py:Store.total <<<
-def total(self, items):
-    return sum(item.price * item.qty for item in items)
->>>
-````
-- Send the **complete** declaration with the **same name**, and nothing before it except its comments or decorators. Decorators you leave out are kept.
-- Qualify a repeated name: `Class.method`.
-- Works for Python, JavaScript/TypeScript (including JSX/TSX), Java, C, C++, C#, Go, Rust, Swift, Kotlin, PHP, Scala, Dart and Ruby.
-- It refuses when the symbol is missing, matches twice, or has no clear body (`const f = x => x + 1`, a wrapped `useCallback(...)`). Use `EDIT` then. Also use `EDIT` to rename or delete a symbol.
-
-### Change a few lines: `EDIT`
-Two block styles. **Never** combine them: no `SEARCH <<<` with `====`.
-
-Keywords:
-```
 EDIT src/app.py
 SEARCH <<<
-old text
+old line
 >>>
 REPLACE <<<
-new text
+new line
 >>>
-```
-Conflict markers:
-```
-EDIT src/app.py
-<<<<
-old text
-====
-new text
->>>>
-```
-
-`REPLACE` overwrites only the lines in `SEARCH`. A following line that you repeat in `REPLACE` must also be in `SEARCH`, or it would appear twice.
-
-### Insert: `INSERT_AFTER`
-```
-INSERT_AFTER src/app.py
-MARKER <<<
-import os
->>>
-CONTENT <<<
-import sys
->>>
-```
-
-### Exact lines: `EDIT_RANGE`
-Copy the range and the `EXPECT` text from a recent `FETCH`. Ranges must be positive with `start <= end` (otherwise the parser raises `ValueError`). Earlier edits in the same plan shift subsequent `EDIT_RANGE` calls only when the original lines match `EXPECT` verbatim; if unsure on long files, prefer small `EDIT` blocks.
-````
-EDIT_RANGE src/service.py 24-25
-EXPECT <<<
-def old_name():
-    return 1
->>>
-REPLACE <<<
-def new_name():
-    return 2
->>>
+RUN python3 -m pytest -q
 ````
 
-### Get code first: `FETCH`
-List everything you need in **one** block.
-```code_exec
-FETCH src/types.py
-FETCH src/app.py:80-140
-FETCH src/models.py:User.save
-FETCH src/components/Header.jsx:Header
-```
+## 2. Commands
 
-## 6. Anti-hallucination rules
+| Command | Body | Use |
+|---|---|---|
+| `RUN command` | none | Shell, see section 3 |
+| `FETCH path[:10-40\|:Symbol]` | none | Read code; batch all you need |
+| `CREATE path` | `<<<` content `>>>` | New file only |
+| `REPLACE_SYMBOL path:Class.method` | `<<<` declaration `>>>` | Rewrite a whole function or class: complete, same name |
+| `EDIT path` | `SEARCH` + `REPLACE` pairs | Change a few lines |
+| `EDIT_RANGE path 10-12` | `EXPECT` + `REPLACE` | Exact lines, from a fresh `FETCH` |
+| `REPLACE_ALL path` | `SEARCH` + `REPLACE` | Every match |
+| `INSERT_BEFORE path`, `INSERT_AFTER path` | `MARKER` + `CONTENT` | Add next to a line |
+| `APPEND path`, `PREPEND path` | `<<<` content `>>>` | |
+| `MKDIR`, `DELETE`, `TOUCH path`; `CHMOD path +x` | none | |
+| `MOVE`, `COPY`, `RENAME` `src -> dst` | none | Globs and `regex:` allowed |
+| `SSH host [--sudo] -- command` | none | Only hosts the user named |
 
-### Source text
-- **Large Markdown/text edits (> 25 lines):** split into smaller section-based `EDIT` blocks (3–8 unique anchor lines each) or use `EDIT_RANGE` after a fresh `FETCH`.
-- ❌ **NEVER write a SEARCH block from memory.** Copy the lines verbatim from the supplied code. If you do not have them, `FETCH`.
-- ❌ NEVER paraphrase, re-indent or reformat SEARCH lines.
-- ❌ NEVER anchor on a generic line (`pass`, `return`, `}`, a bare HTML tag).
-- ✅ **Keep SEARCH blocks small**: 3–8 unique lines around the change.
-- ✅ **Multiple edits in one file**: one operation per place, never one block spanning them.
-- ✅ For a large or risky change use `REPLACE_SYMBOL` or `EDIT_RANGE`, not a boundary anchor or fuzzy matching. A SEARCH whose code differs from the file is refused.
+Blocks are `NAME <<<` … `>>>`. `EDIT` also accepts `<<<<` / `====` / `>>>>`. **Never** combine the two styles.
 
-### Paths
-- ❌ **NEVER guess a file path.** Use only paths shown in the context.
-- ❌ NEVER use absolute paths, `~/` or `..`.
+## 3. RUN: your terminal
 
-### New code
-- ❌ NEVER write placeholders such as `# ... existing code ...`. Write every line.
-- ❌ NEVER put line numbers (`19 | `) in any block.
-- ✅ Balance every bracket `{ } ( ) [ ]` and tag you open, and check the code fits the lines around it.
-- ✅ Write raw characters: `||`, `&&`, `<=`, `!=`, `%`. No LaTeX (`\vert`, `\leq`) or HTML entities (`&amp;`).
+Any shell command from the project root: pipes, `&&`, scripts, package managers, `git`, `curl`, `gh`, `docker`. Use it to explore, reproduce bugs, test after every change, install, and look things up online.
 
-### One block
-- ❌ **NEVER emit more than one** `code_exec` block. Put corrections into a single new block.
+- One line per `RUN`, each a new shell (`cd web && npm test`). For a longer script, `CREATE` a file and run it.
+- The first failure stops the plan; earlier file changes are kept.
+- No editors, pagers, servers or watchers: commands stop after 10 minutes.
+- Recognised tests and builds run with **no network**: use `RUN --net npm test` when they need it.
+- Other commands ask the user, then run with full access.
+- `RUN --terminal sudo <command>` opens a Terminal window where the user types the password; the output comes back. Use it for any password or login. Never ask for a password in chat.
+- Always refused: plain `sudo`, `mkfs`, `dd if=`, deleting `/` or the home folder.
+- **Commit** when asked, naming your files: `RUN git add a.py b.py && git commit -m 'fix(x): summary'`. `git push` only when asked.
+- Never claim a check passed before seeing its output. Never print secrets or send project files to servers the user did not name.
 
-## 7. RUN and COMMIT
+## 4. Anti-hallucination rules
 
-- Add `RUN` only when the request needs it. Never invent a test command or claim a check passed.
-- Recognised tests, linters and builds may run sandboxed without asking (no network, no writes outside the project).
-- Network, install, destructive, git-changing, unrecognised/custom commands (e.g. Python scripts, `./update`, `.sh`) and shell syntax require explicit user approval (via the extension prompt or terminal, even with `--yes`). Once approved, they are allowed to access the internet.
-- Dangerous patterns (`rm -rf`, `sudo`, `curl | sh`) are forbidden.
+- ❌ **NEVER write a SEARCH block from memory.** Copy lines verbatim; if you lack them, `FETCH`.
+- ❌ **NEVER guess a file path.** No absolute paths, `~/` or `..`.
+- ❌ **NEVER emit more than one** `code_exec` block.
+- ❌ No placeholders (`# ... existing code ...`), line numbers, HTML entities or LaTeX.
+- ✅ **Keep SEARCH blocks small**: 3–8 unique lines, never a generic boundary anchor (`}`, `return`, `pass`).
+- ✅ **Multiple edits in one file**: one pair per place.
+- ✅ `REPLACE` overwrites only the `SEARCH` lines: do not repeat the lines that follow them.
+- ✅ Balance every bracket and tag.
 
-## 8. When an error comes back
+## 5. Errors
 
-The error is copied to the user's clipboard. Trust its line number, message and **recovery outcome**, and keep the user's intended change:
+The user pastes the error back. Trust its line number, message and **recovery outcome**:
 
-- **No changes applied** or **Complete rollback:** fix the mistake and send the full plan again.
-- **Changes retained** (a RUN or check failed): `FETCH`, then send only the unfinished work. The user can reverse changes with `code-exec undo`.
-- **Incomplete rollback** or **Unknown outcome:** establish the current state before sending another plan.
+- **No changes applied** / **Complete rollback:** fix it and resend the whole plan.
+- **Changes retained:** `FETCH`, then send only the unfinished work (`code-exec undo` reverses).
+- **Incomplete rollback** / **Unknown outcome:** check the current state first.
 
 | Error | Fix |
 |---|---|
-| `SEARCH_NOT_FOUND` | Copy the lines from the `current lines` block in the error |
-| `SEARCH_AMBIGUOUS` | Add 1–3 unique lines around the anchor |
-| `SEARCH_TOO_BIG` | Use smaller edits, `REPLACE_SYMBOL` or `EDIT_RANGE` |
-| `ALREADY_APPLIED` | Drop that edit; send only what is missing |
-| `DUPLICATE_LINES` | Add the following lines to SEARCH, or remove them from REPLACE (guard triggers on repeated tail lines of 8+ chars) |
-| `PLACEHOLDER` | Write every line, or edit a smaller region |
-| `LINE_NUMBERS` | Send plain code |
-| `SYNTAX_ERROR`, `FUZZY_SYNTAX_ERROR` | Fix indentation, bracket balance or quotes |
-| `SYMBOL_NOT_FOUND`, `SYMBOL_UNREADABLE`, `SYMBOL_UNSUPPORTED` | Check the name, or use `EDIT` |
-| `SYMBOL_AMBIGUOUS` | Qualify it as `Class.method` |
-| `SYMBOL_MISMATCH` | Send the whole declaration with the same name |
-| `STALE_RANGE`, `STALE_FILE` | `FETCH` again and rebuild; never move an edit by guessing |
-| `CREATE_EXISTS` | Use `EDIT` |
-| `FILE_NOT_FOUND` | Check the path, or use `CREATE` |
-| `UNKNOWN_COMMAND` | Move explanations outside the block |
-| `PLAN_NOT_FOUND` | Close the fence; the reply was cut off |
-| `MULTIPLE_PLANS` | Merge everything into one block |
-
-## CLI helpers
-- `code-exec -c`: builds a commit prompt from `git diff`.
-- `code-exec check`: validates plan syntax without touching files.
+| `SEARCH_NOT_FOUND` | Copy the `current lines` from the error |
+| `SEARCH_AMBIGUOUS` | Add 1–3 unique lines |
+| `SEARCH_TOO_BIG` | Smaller edits, `REPLACE_SYMBOL` or `EDIT_RANGE` |
+| `ALREADY_APPLIED` | Drop that edit |
+| `SYNTAX_ERROR`, `FUZZY_SYNTAX_ERROR` | Fix indentation, brackets or quotes |
+| `SYMBOL_*` | Use `Class.method` and the whole declaration, or `EDIT` |
+| `STALE_RANGE`, `STALE_FILE` | `FETCH` again and rebuild |

@@ -1,7 +1,7 @@
 (() => {
   const { askBackground, createIcon, createIconButton, createLogo, textElement } = globalThis.CodeExecUi;
   const { renderPreview } = globalThis.CodeExecPlanView;
-  const { askUser, createAskItem, formatWhen, renderCommit, renderRun } = globalThis.CodeExecRunView;
+  const { askUser, createAskItem, formatWhen, renderRun } = globalThis.CodeExecRunView;
   const MOUNTED_ATTR = "data-ce-bridge-mounted";
   const OPEN_DELIM = "\x3c\x3c\x3c";
   const PLAN_RE = /^(CREATE|EDIT|EDIT_RANGE|REPLACE_SYMBOL|REPLACE_ALL|INSERT_BEFORE|INSERT_AFTER|APPEND|PREPEND|DELETE|MKDIR|MOVE|COPY|RENAME|PATCH|TOUCH|CHMOD|FETCH|RUN|SSH|COMMIT)\s+/m;
@@ -111,8 +111,6 @@
     const parentText = (pre.parentElement && pre.parentElement.firstElementChild && pre.parentElement.firstElementChild.textContent || "").trim().toLowerCase();
     if (parentText === "code_exec") return true;
     const text = code.textContent || "";
-    // A plan can be only a commit. "type: message" tells it from SQL's COMMIT.
-    if (/^\s*COMMIT\s+\w+(\([^)\n]*\))?!?:\s*\S/.test(text)) return true;
     return PLAN_RE.test(text) && (text.includes("SEARCH") || text.includes(OPEN_DELIM) || /^(FETCH|RUN|SSH|DELETE|CREATE)\s+/m.test(text));
   }
 
@@ -220,8 +218,8 @@
     };
   }
 
-  // `plan` is { key, title }: where to remember the result. `askEl` and `commitEl` are its boxes.
-  async function runPlan(planText, mode, logEl, statusEl, sendBtn, copyBtn, stopBtn, retryBtn, buttons, plan, askEl, commitEl, targetRoot) {
+  // `plan` is { key, title }: where to remember the result. `askEl` is its question box.
+  async function runPlan(planText, mode, logEl, statusEl, sendBtn, copyBtn, stopBtn, retryBtn, buttons, plan, askEl, targetRoot) {
     await loadSettings();
     const base = "http://127.0.0.1:" + (settings.port || 8765);
     void refreshProjectStatus();
@@ -236,7 +234,6 @@
       globalThis.CodeExecHistory.saveRun({
         id: plan.key + "@" + startedAt, key: plan.key, title: plan.title, at: startedAt, mode, state,
         root: targetRoot, path: window.location.pathname, items, diff, message, error, payload,
-        commit: run.commit || null,
       }).catch((error) => {
         if (!/Extension context invalidated/i.test(String(error))) {
           console.warn("code-exec: could not save this run.", error);
@@ -252,7 +249,6 @@
     };
     logEl.textContent = "";
     logEl.classList.add("open");
-    renderCommit(commitEl, null);
     copyBtn.hidden = true;
     copyBtn.dataset.payload = "";
     sendBtn.hidden = true;
@@ -387,9 +383,7 @@
             if (largeFetch) {
               statusEl.textContent = "Large FETCH · ready to attach";
             }
-            if (payload.commit) run.commit = { ...payload.commit, jobId, done: false };
             const saveResult = () => remember("ok", fetchedContext ? "" : toSend);
-            renderCommit(commitEl, run.commit, saveResult);
             saveResult();
             if (settings.autoSend && mode !== "dry_run") {
               await sendOutputToGemini(toSend, sendBtn, statusEl);
@@ -565,10 +559,6 @@
     askEl.setAttribute("aria-label", "Confirmation");
     askEl.hidden = true;
 
-    const commitEl = document.createElement("div");
-    commitEl.className = "ce-commit";
-    commitEl.hidden = true;
-
     const previewEl = document.createElement("div");
     previewEl.className = "ce-bridge-preview";
 
@@ -622,7 +612,7 @@
     };
 
     const run = (planText, mode, root) => {
-      void runPlan(planText, mode, logEl, status, sendBtn, copyBtn, stopBtn, retryBtn, actionBtns, planInfo(), askEl, commitEl, root);
+      void runPlan(planText, mode, logEl, status, sendBtn, copyBtn, stopBtn, retryBtn, actionBtns, planInfo(), askEl, root);
     };
 
     // Calls `next` with this chat's project, asking first when it is not known.
@@ -651,10 +641,6 @@
       status.className = "ce-bridge-status" + ({ ok: " ce-bridge-status-ok", error: " ce-bridge-status-err" }[record.state] || "");
       logEl.classList.add("open");
       renderRun(logEl, { ...record, active: false });
-      renderCommit(commitEl, record.commit ? { ...record.commit } : null, () => {
-        const saved = { ...record, commit: { ...record.commit, done: true, message: commitEl.textContent.replace("✓ Committed · ", "") } };
-        globalThis.CodeExecHistory.saveRun(saved).catch((error) => console.warn("code-exec: could not save this commit.", error));
-      });
       sendBtn.dataset.payload = record.payload;
       copyBtn.dataset.payload = record.payload;
       sendBtn.hidden = !record.payload;
@@ -724,7 +710,7 @@
     actions.append(toggleCodeBtn, undoBtn, stopBtn, applyBtn);
     footer.append(retryBtn, sendBtn, copyBtn);
     bar.append(label, status, project, actions);
-    wrap.append(bar, previewEl, askEl, logEl, commitEl, footer);
+    wrap.append(bar, previewEl, askEl, logEl, footer);
     // Gemini may have redrawn the <pre> inside a block that already has our widget.
     const previousWrap = host.previousElementSibling;
     if (previousWrap && previousWrap.classList.contains("ce-bridge-wrap")) previousWrap.remove();

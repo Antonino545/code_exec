@@ -269,6 +269,12 @@ def _parse_instruction(lines: list[str], i: int) -> tuple[Operation, int]:
                 hint = " If this is commentary, put it outside the code_exec block."
         raise OpError(f"ERR|UNKNOWN_COMMAND|{raw_cmd} - Unsupported command.{hint}")
 
+    if command == "COMMIT":
+        raise OpError(
+            "ERR|COMMIT_REMOVED|COMMIT is no longer a command. "
+            "Use: RUN git add <files> && git commit -m '<message>'"
+        )
+
     i += 1
 
     if not rest:

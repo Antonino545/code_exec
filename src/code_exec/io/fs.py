@@ -6,6 +6,7 @@ import atexit
 import os
 import signal
 import re
+import shlex
 import shutil
 import stat
 import subprocess
@@ -15,7 +16,7 @@ import threading
 from datetime import datetime
 from pathlib import Path
 
-from code_exec.runtime.policy import ALLOW, classify_command
+from code_exec.runtime.policy import ALLOW, NETWORK_FLAG, TERMINAL_FLAG, classify_command
 from code_exec.runtime.sandbox import (
     build_sandboxed_command,
     build_strict_command,
@@ -566,13 +567,14 @@ class RealFS(PlanFS):
             if ans not in {"y", "yes", "accept", "a", "ok"}:
                 raise CommandFailed(f"Execution denied by user for: {command}")
 
+        shell_command = command.removeprefix(NETWORK_FLAG).strip()
         if strict:
             actual_cmd, run_env = build_strict_command(command, current_root)
             shown_cmd = f"{command} (sandboxed: no network, no writes outside the project)"
             self.auto_ran.append(command)
         elif custom:
             # Explicitly approved custom/risky commands (scripts, ./update, .sh, installs) may use the network.
-            actual_cmd, run_env = command, os.environ.copy()
+            actual_cmd, run_env = shell_command, os.environ.copy()
             shown_cmd = actual_cmd
         else:
             actual_cmd, extra_env = build_sandboxed_command(command, custom)
@@ -581,10 +583,17 @@ class RealFS(PlanFS):
             if extra_env:
                 run_env.update(extra_env)
 
+        if command.startswith(TERMINAL_FLAG):
+            from code_exec.runtime import terminal_handoff
+
+            shown_cmd = command.removeprefix(TERMINAL_FLAG).strip()
+            actual_cmd = shlex.join([sys.executable, terminal_handoff.__file__, shown_cmd])
         self.ran_commands.append(command if strict else actual_cmd)
         limit = self.timeout or None
         stream_env = dict(run_env) if run_env is not None else os.environ.copy()
         stream_env.setdefault("PYTHONUNBUFFERED", "1")
+        # No editor can open here: `git commit` without -m or `git merge` must not hang.
+        stream_env.setdefault("GIT_EDITOR", "true")
 
         chunks: list[str] = []
         timed_out = threading.Event()

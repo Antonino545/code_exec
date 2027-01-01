@@ -45,14 +45,62 @@ body {
 .ce-popup-header {
   display: flex;
   align-items: center;
-  gap: 11px;
-  margin-bottom: 16px;
+  gap: 10px;
+  margin-bottom: 14px;
+}
+
+.ce-popup-brand {
+  min-width: 0;
+  flex: 1 1 auto;
 }
 
 .ce-popup-mark {
-  width: 36px;
-  height: 36px;
+  width: 34px;
+  height: 34px;
   flex: 0 0 auto;
+  border-radius: 10px;
+}
+
+.ce-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  flex: 0 0 auto;
+  padding: 3px 8px;
+  border: 1px solid var(--ce-border);
+  border-radius: 999px;
+  background: var(--ce-surface);
+  color: var(--ce-muted);
+  font-size: 11px;
+  font-weight: 600;
+  line-height: 1.2;
+}
+
+.ce-pill-dot {
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: var(--ce-muted);
+}
+
+.ce-pill[data-state="ok"] {
+  border-color: color-mix(in srgb, var(--ce-good) 35%, transparent);
+  background: color-mix(in srgb, var(--ce-good) 12%, transparent);
+  color: var(--ce-good);
+}
+
+.ce-pill[data-state="ok"] .ce-pill-dot {
+  background: var(--ce-good);
+}
+
+.ce-pill[data-state="error"] {
+  border-color: color-mix(in srgb, var(--ce-bad) 35%, transparent);
+  background: color-mix(in srgb, var(--ce-bad) 12%, transparent);
+  color: var(--ce-bad);
+}
+
+.ce-pill[data-state="error"] .ce-pill-dot {
+  background: var(--ce-bad);
 }
 
 .ce-popup-title {
@@ -117,12 +165,45 @@ body {
 }
 
 input[type="checkbox"] {
-  width: 18px;
-  height: 18px;
+  appearance: none;
+  position: relative;
+  width: 34px;
+  height: 20px;
   flex: 0 0 auto;
   margin: 0;
-  accent-color: var(--ce-accent);
+  border: 1px solid var(--ce-border);
+  border-radius: 999px;
+  background: var(--ce-surface-muted);
   cursor: pointer;
+  transition: background 150ms ease, border-color 150ms ease;
+}
+
+input[type="checkbox"]::before {
+  content: "";
+  position: absolute;
+  top: 2px;
+  left: 2px;
+  width: 14px;
+  height: 14px;
+  border-radius: 50%;
+  background: var(--ce-muted);
+  transition: transform 150ms ease, background 150ms ease;
+}
+
+input[type="checkbox"]:checked {
+  border-color: var(--ce-accent);
+  background: var(--ce-accent);
+}
+
+input[type="checkbox"]:checked::before {
+  transform: translateX(14px);
+  background: #fff;
+}
+
+@media (prefers-color-scheme: dark) {
+  input[type="checkbox"]:checked::before {
+    background: #202124;
+  }
 }
 
 .ce-field {
@@ -227,7 +308,8 @@ input[type="password"]:focus-visible {
 .ce-history-head {
   display: flex;
   align-items: baseline;
-  justify-content: space-between;
+  justify-content: flex-end;
+  margin-bottom: 4px;
 }
 
 .ce-history-clear {
@@ -252,16 +334,19 @@ input[type="password"]:focus-visible {
 
 .ce-history a {
   display: block;
-  padding: 6px 0 6px 10px;
+  padding: 7px 8px 7px 10px;
   border-left: 2px solid var(--ce-good);
+  border-radius: 0 8px 8px 0;
   color: inherit;
   text-decoration: none;
+  transition: background 120ms ease;
 }
 
-.ce-history li + li { margin-top: 6px; }
+.ce-history li + li { margin-top: 4px; }
 .ce-history a[data-state="error"] { border-color: var(--ce-bad); }
 .ce-history a[data-state="declined"],
 .ce-history a[data-state="started"] { border-color: var(--ce-border); }
+.ce-history a:hover { background: var(--ce-surface-muted); }
 .ce-history a:hover .ce-history-title { text-decoration: underline; }
 
 .ce-history-title,
@@ -286,25 +371,65 @@ input[type="password"]:focus-visible {
 }
 
 #recent {
-  max-width: 100%;
+  width: 100%;
+  height: 36px;
+  margin-top: 5px;
+  padding: 0 10px;
   font: inherit;
   color: var(--ce-text);
-  background: var(--ce-surface);
+  background: var(--ce-surface-muted);
   border: 1px solid var(--ce-border);
-  border-radius: 6px;
+  border-radius: 10px;
+  outline: none;
+  transition: border-color 150ms ease, box-shadow 150ms ease;
+}
+
+#recent:focus-visible {
+  border-color: var(--ce-focus);
+  box-shadow: 0 0 0 3px color-mix(in srgb, var(--ce-focus) 28%, transparent);
 }
 
 .ce-settings {
-  margin-top: 10px;
+  margin-top: 11px;
 }
 
 .ce-settings > summary {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  list-style: none;
   cursor: pointer;
-  padding: 6px 2px;
-  font-weight: 600;
-  color: var(--ce-muted);
+  padding: 10px 13px;
+  border: 1px solid var(--ce-border);
+  border-radius: 14px;
+  background: var(--ce-surface);
+  font-size: 12px;
+  font-weight: 650;
+  color: var(--ce-text);
+  transition: background 120ms ease;
+}
+
+.ce-settings > summary::-webkit-details-marker {
+  display: none;
+}
+
+.ce-settings > summary:hover {
+  background: var(--ce-surface-muted);
+}
+
+.ce-settings-chevron {
+  width: 7px;
+  height: 7px;
+  border-right: 1.75px solid var(--ce-muted);
+  border-bottom: 1.75px solid var(--ce-muted);
+  transform: rotate(45deg);
+  transition: transform 150ms ease;
+}
+
+.ce-settings[open] > summary .ce-settings-chevron {
+  transform: rotate(-135deg);
 }
 
 .ce-settings > summary + .ce-popup-card {
-  margin-top: 4px;
+  margin-top: 8px;
 }

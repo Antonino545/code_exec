@@ -4,6 +4,8 @@ const portEl = document.getElementById("port");
 const tokenEl = document.getElementById("token");
 const statusEl = document.getElementById("status");
 const statusMessageEl = document.getElementById("status-message");
+const headerStatusEl = document.getElementById("header-status");
+const headerStatusTextEl = document.getElementById("header-status-text");
 const mascotEl = document.getElementById("mascot");
 const saveBtn = document.getElementById("save");
 
@@ -20,13 +22,17 @@ let pickerTimer = 0;
 function setStatus(message, state = "") {
   statusMessageEl.textContent = message;
   statusEl.dataset.state = state;
+  if (headerStatusEl && headerStatusTextEl) {
+    headerStatusEl.dataset.state = state || "pending";
+    headerStatusTextEl.textContent = state === "ok" ? "Online" : state === "error" ? "Offline" : "Checking";
+  }
 }
 
 const baseName = (path) => path.split(/[\\/]/).filter(Boolean).pop() || path;
 
-async function callServer(path, body) {
+async function callServer(path, body, wait = 4000) {
   const controller = new AbortController();
-  const timeout = setTimeout(() => controller.abort(), 4000);
+  const timeout = setTimeout(() => controller.abort(), wait);
   try {
     const resp = await fetch("http://127.0.0.1:" + connection.port + path, {
       method: body ? "POST" : "GET",
@@ -193,6 +199,24 @@ saveBtn.addEventListener("click", async () => {
   } finally {
     saveBtn.disabled = false;
     saveBtn.textContent = "Save and check";
+  }
+});
+
+const updateBtn = document.getElementById("update");
+const updateMessageEl = document.getElementById("update-message");
+
+updateBtn.addEventListener("click", async () => {
+  updateBtn.disabled = true;
+  updateMessageEl.textContent = "Updating…";
+  try {
+    const data = await callServer("/update", {}, 200000);
+    updateMessageEl.textContent = data.message + " Restarting…";
+    // The background script reloads the Gemini tabs once the new version is running.
+    await storageSet({ reloadGemini: true });
+    setTimeout(() => chrome.runtime.reload(), 1500);
+  } catch (error) {
+    updateBtn.disabled = false;
+    updateMessageEl.textContent = error.name === "AbortError" ? "The update timed out." : error.message;
   }
 });
 

@@ -7,7 +7,6 @@
     if (cmd === "DELETE") return "ce-op-delete";
     if (cmd === "RUN") return "ce-op-run";
     if (cmd === "FETCH") return "ce-op-fetch";
-    if (cmd === "COMMIT") return "ce-op-commit";
     return "ce-op-edit";
   }
 
@@ -108,7 +107,7 @@
     const rows = Array.from(previewEl.querySelectorAll(".ce-bridge-op"));
 
     const groupedOps = [];
-    const ungroupable = new Set(["RUN", "FETCH", "COMMIT"]);
+    const ungroupable = new Set(["RUN", "FETCH"]);
     parsed.ops.forEach((op, rawIdx) => {
       const prev = groupedOps[groupedOps.length - 1];
       const canMerge = prev &&
@@ -172,16 +171,10 @@
       badge.className = "ce-bridge-badge " + badgeClass(op.cmd);
       badge.textContent = op.cmd;
       const isRun = op.cmd === "RUN";
-      const isCommit = op.cmd === "COMMIT";
       row.classList.toggle("ce-bridge-op-run", isRun);
-      row.classList.toggle("ce-bridge-op-commit-row", isCommit);
       if (isRun) {
         if (target.textContent !== op.target || !target.children.length) renderCommand(target, op.target);
         target.title = op.target;
-      } else if (isCommit) {
-        badge.textContent = "GIT COMMIT";
-        target.textContent = op.target || "(no message)";
-        target.title = "Nothing is committed on its own: after Apply you confirm it here.";
       } else {
         target.textContent = op.target;
         target.title = op.target;

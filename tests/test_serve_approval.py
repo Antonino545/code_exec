@@ -121,7 +121,7 @@ class ServerAccessTests(unittest.TestCase):
             return error.code, error.read().decode()
 
     def test_page_scripts_cannot_answer_commit_or_read_the_context(self):
-        for path in ("/approve", "/commit", "/context"):
+        for path in ("/approve", "/context"):
             for headers in ({}, {"Origin": "https://gemini.google.com", "X-Code-Exec-Client": "extension"}):
                 with self.subTest(path=path, headers=headers):
                     self.assertEqual(self.post(path, {}, **headers)[0], 403)
@@ -144,7 +144,6 @@ class ServerAccessTests(unittest.TestCase):
     def test_unknown_jobs_are_refused(self):
         origin = {"Origin": "chrome-extension://abc"}
         self.assertEqual(self.post("/approve", {"job_id": "x", "answer": "once"}, **origin)[0], 409)
-        self.assertEqual(self.post("/commit", {"job_id": "x", "message": "hi"}, **origin)[0], 409)
 
 
 if __name__ == "__main__":

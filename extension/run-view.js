@@ -295,66 +295,10 @@
     return item;
   }
 
-  // Offers to commit the files the plan changed. `commit` is { jobId, message, paths, done }.
-  function renderCommit(box, commit, onDone) {
-    box.hidden = !commit;
-    box.replaceChildren();
-    if (!commit) return;
-    if (commit.done) {
-      box.append(textElement("div", "ce-line-good", "✓ Committed · " + commit.message));
-      return;
-    }
-    const badge = textElement("span", "ce-bridge-badge ce-op-commit", "GIT COMMIT");
-    if (!commit.paths.length) {
-      box.append(badge, textElement("span", "ce-commit-info", "Nothing to commit: everything is already committed."));
-      return;
-    }
-    const names = commit.paths.map((path) => path.split("/").pop());
-    const input = document.createElement("input");
-    input.className = "ce-commit-message";
-    input.type = "text";
-    input.value = commit.message || "Update " + names.slice(0, 3).join(", ") + (names.length > 3 ? " and more" : "");
-    input.setAttribute("aria-label", "Commit message");
-    const button = textElement("button", "ce-bridge-btn", "Commit " + names.length + (names.length === 1 ? " file" : " files"));
-    button.type = "button";
-    button.title = commit.paths.join("\n");
-    const note = textElement("div", "ce-line-bad ce-commit-note", "");
-    const submit = async (event) => {
-      if (!event.isTrusted || button.disabled) return;
-      button.disabled = true;
-      note.textContent = "";
-      try {
-        await askBackground({ type: "CODE_EXEC_COMMIT", jobId: commit.jobId, message: input.value });
-        Object.assign(commit, { done: true, message: input.value.trim() });
-        renderCommit(box, commit, onDone);
-        onDone();
-      } catch (error) {
-        note.textContent = error.message;
-        button.disabled = false;
-      }
-    };
-    button.addEventListener("click", submit);
-    // Gemini listens to keys on the page: typing here must stay here.
-    input.addEventListener("keydown", (event) => {
-      event.stopPropagation();
-      if (event.key === "Enter") void submit(event);
-    });
-    box.append(badge, input, button, note);
-    if (commit.whole_project) {
-      const files = textElement("details", "ce-commit-files", "");
-      files.append(
-        textElement("summary", "", "All uncommitted changes in this project, not only from this plan"),
-        textElement("pre", "", commit.paths.join("\n")),
-      );
-      box.append(files);
-    }
-  }
-
   globalThis.CodeExecRunView = {
     askUser,
     createAskItem,
     formatWhen,
-    renderCommit,
     renderRun,
   };
 })();

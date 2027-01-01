@@ -27,6 +27,10 @@ from code_exec.core.types import (
 )
 
 ALLOW, REMEMBER, RISKY = "allow", "remember", "risky"
+# `RUN --net <command>`: ask first, then run outside the sandbox, so with network.
+NETWORK_FLAG = "--net "
+# `RUN --terminal <command>`: ask first, then run in a Terminal window, for passwords.
+TERMINAL_FLAG = "--terminal "
 
 _NETWORK = {"curl", "wget", "ssh", "scp", "sftp", "rsync", "ftp", "nc", "gh", "docker", "kubectl", "npx", "brew"}
 _DESTRUCTIVE = {
@@ -115,6 +119,10 @@ def _is_recognised(words: list[str]) -> bool:
 def classify_command(command: str) -> tuple[str, str]:
     """Return (verdict, reason). Raises OpError for forbidden commands."""
     validate_run_command(command)
+    if command.startswith(TERMINAL_FLAG):
+        return RISKY, "opens a Terminal window, where sudo can get administrator rights"
+    if command.startswith(NETWORK_FLAG):
+        return RISKY, "wants network access"
     if any(op in command for op in (*SHELL_CHAINING_OPERATORS, "\x00", "%", "^")):
         return RISKY, "uses shell syntax"
     try:

@@ -229,8 +229,6 @@ def watch_clipboard(
             ret = apply_plan_fn(
                 operations,
                 args.timeout,
-                no_commit=args.no_commit,
-                ask_commit=not unattended,
                 dry_run=args.dry_run,
                 match_cache=match_cache,
                 verify_cmd=getattr(args, "verify", None),

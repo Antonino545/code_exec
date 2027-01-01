@@ -85,7 +85,7 @@ class SafeExecutionTests(unittest.TestCase):
         with patch.object(execution, "find_unique", side_effect=AssertionError("unexpected rescan")):
             diff = execution.generate_plan_diff(operations, cache)
             self.assertIn("longer alpha", diff)
-            self.assertEqual(execution.apply_plan(operations, 5, no_commit=True, match_cache=cache), 0)
+            self.assertEqual(execution.apply_plan(operations, 5, match_cache=cache), 0)
         self.assertEqual(target.read_text(), "longer alpha\nbeta\ngamma\n")
         self.assertTrue(filesystem.undo_last_run()[0])
         self.assertEqual(target.read_text(), "alpha\nbeta\n")
@@ -160,7 +160,7 @@ class SafeExecutionTests(unittest.TestCase):
         plan = self.root / "plan.txt"
         plan.write_text("```code_exec\nRUN npm test\n```\n")
         with patch("sys.stdin.isatty", return_value=False), patch("subprocess.run") as run, patch.object(code_exec, "ui", MagicMock()):
-            self.assertEqual(code_exec.main(["--file", str(plan), "--yes", "--no-commit"]), 1)
+            self.assertEqual(code_exec.main(["--file", str(plan), "--yes"]), 1)
             run.assert_not_called()
         self.assertIn("No changes applied", self.prompt())
 
@@ -200,10 +200,8 @@ class SafeExecutionTests(unittest.TestCase):
         for run_failure in (False, True):
             with self.subTest(run_failure=run_failure):
                 operations = self.create_then_run() if run_failure else [Operation("CREATE", ("created.txt",), "content")]
-                operations.append(Operation("COMMIT", ("test: recovery",)))
-                with patch.object(filesystem.RealFS, "save_backup_manifest", side_effect=OSError("disk full")), patch("subprocess.run", return_value=MagicMock(returncode=1, stdout="failure")), patch.object(execution, "perform_git_commit") as commit:
+                with patch.object(filesystem.RealFS, "save_backup_manifest", side_effect=OSError("disk full")), patch("subprocess.run", return_value=MagicMock(returncode=1, stdout="failure")):
                     self.assertEqual(execution.apply_plan(operations, 5), 1)
-                    commit.assert_not_called()
                 self.assertTrue((self.root / "created.txt").exists())
                 self.assertIn("RECOVERY_SAVE_FAILED", self.prompt())
                 self.assertIn("Changes retained", self.prompt())
@@ -213,14 +211,13 @@ class SafeExecutionTests(unittest.TestCase):
         outcomes = [MagicMock(returncode=2, stdout="failed checks"), subprocess.TimeoutExpired("pytest", 5), OSError("cannot spawn")]
         for outcome in outcomes:
             with self.subTest(outcome=outcome):
-                operations = [Operation("CREATE", ("created.txt",), "content"), Operation("COMMIT", ("test: check",))]
-                with patch("subprocess.run") as run, patch.object(execution, "perform_git_commit") as commit:
+                operations = [Operation("CREATE", ("created.txt",), "content")]
+                with patch("subprocess.run") as run:
                     if isinstance(outcome, Exception):
                         run.side_effect = outcome
                     else:
                         run.return_value = outcome
                     self.assertNotEqual(execution.apply_plan(operations, 5, verify_cmd="pytest"), 0)
-                    commit.assert_not_called()
                 self.assertIn("Changes retained", self.prompt())
                 self.assertTrue(filesystem.undo_last_run()[0])
                 self.assertFalse((self.root / "created.txt").exists())
@@ -253,7 +250,7 @@ class SafeExecutionTests(unittest.TestCase):
         target = self.root / "sample.txt"
         target.write_text("old\n")
         operations = [Operation("EDIT", ("sample.txt",), "old", "new"), Operation("CREATE", ("created.txt",), "content")]
-        self.assertEqual(execution.apply_plan(operations, 5, no_commit=True), 0)
+        self.assertEqual(execution.apply_plan(operations, 5), 0)
         restore = filesystem._restore_entry
         def fail_restore(kind, path, slot=None):
             if kind == "restore":
